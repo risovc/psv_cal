@@ -500,28 +500,29 @@ print(json.dumps({'bad':bad,'names':n,'sheets':[x in wb for x in ['Register','PS
      return invLetter === 'INVALID' && invArea === 'INVALID' && ribArea.includes('INVALID (ΔP ≤ 0)') && /backpressure/i.test(warnTxt) && invCls && recOk
        ? 'Invalid=' + ribArea + ' -> Recovered=' + recArea : false;`);
 
-  await step('R2 Invalid T1=-300, M=0, k=0.9, W=-100, blank W, P_set=0 show accurate INVALID INPUT (no NaN×T, no wrong ΔP≤0)',
+  await step('R2 Invalid T1=-300, M=0, k=0.9, W=-100, blank W, P_set=0 show accurate INVALID INPUT (no NaN×T, no NaN SVG attrs)',
     `const set = async (id, v) => { const e = document.getElementById(id); e.value = v; e.dispatchEvent(new Event('input')); await new Promise(r=>setTimeout(r,100)); };
+     const hasNanSvg = () => [...document.querySelectorAll('svg *')].some(el => [...el.attributes].some(a => /\\bNaN\\b/.test(a.value)));
      const checks = [];
      await set('inpRelievingTemp', '-300');
-     checks.push(document.getElementById('ribbonReqArea').textContent.includes('INVALID INPUT') && !document.body.innerText.includes('NaN × T') && /absolute zero/i.test(document.getElementById('sizingWarningsBanner').innerText));
+     checks.push(document.getElementById('ribbonReqArea').textContent.includes('INVALID INPUT') && !document.body.innerText.includes('NaN × T') && !hasNanSvg() && /absolute zero/i.test(document.getElementById('sizingWarningsBanner').innerText));
      await set('inpRelievingTemp', '68');
      await set('inpMw', '0');
-     checks.push(document.getElementById('ribbonReqArea').textContent.includes('INVALID INPUT') && /molecular weight/i.test(document.getElementById('sizingWarningsBanner').innerText));
+     checks.push(document.getElementById('ribbonReqArea').textContent.includes('INVALID INPUT') && !hasNanSvg() && /molecular weight/i.test(document.getElementById('sizingWarningsBanner').innerText));
      await set('inpMw', '38.5');
      await set('inpK', '0.9');
-     checks.push(document.getElementById('ribbonReqArea').textContent.includes('INVALID INPUT') && /k.*must be/i.test(document.getElementById('sizingWarningsBanner').innerText));
+     checks.push(document.getElementById('ribbonReqArea').textContent.includes('INVALID INPUT') && !hasNanSvg() && /k.*must be/i.test(document.getElementById('sizingWarningsBanner').innerText));
      await set('inpK', '1.29');
      await set('inpFlowRate', '-100');
-     checks.push(document.getElementById('ribbonReqArea').textContent.includes('INVALID INPUT'));
+     checks.push(document.getElementById('ribbonReqArea').textContent.includes('INVALID INPUT') && !hasNanSvg());
      await set('inpFlowRate', '');
-     checks.push(document.getElementById('ribbonReqArea').textContent.includes('INVALID INPUT'));
+     checks.push(document.getElementById('ribbonReqArea').textContent.includes('INVALID INPUT') && !hasNanSvg());
      await set('inpFlowRate', '28450');
      await set('inpSetPressure', '0');
-     checks.push(document.getElementById('ribbonReqArea').textContent.includes('INVALID INPUT'));
+     checks.push(document.getElementById('ribbonReqArea').textContent.includes('INVALID INPUT') && !hasNanSvg());
      await set('inpSetPressure', '22.5');
-     const okRec = !document.getElementById('resReqAreaPrimary').textContent.includes('INVALID');
-     return checks.every(Boolean) && okRec ? checks.length + '/6 edge cases rejected cleanly & recovered' : false;`);
+     const okRec = !document.getElementById('resReqAreaPrimary').textContent.includes('INVALID') && !hasNanSvg();
+     return checks.every(Boolean) && okRec ? checks.length + '/6 edge cases rejected cleanly with 0 NaN SVG attrs' : false;`);
 
   await step('R3 Operating pressure P_op >= P_set & >90% warnings fire live',
     `const op = document.getElementById('inpOpPressure');
@@ -560,7 +561,7 @@ print(json.dumps({'bad':bad,'names':n,'sheets':[x in wb for x in ['Register','PS
     click('#btnPhaseGas') +
     `return wrapVis && lblSg.includes('SG') && aVol === aMass ? 'Volumetric + SG matches mass (' + aVol + ')' : false;`);
 
-  await step('R6 Two-Phase factor card shows ω·G* (no C_SI=0.0000), Step 1 & Step 2 USC traces match USC units',
+  await step('R6 Two-Phase factor card shows ω·G* (no C_SI=0.0000), Step 1 P&ID + 1A trace & Step 2 trace match USC units',
     click('#btnPhaseTwoPhase') +
     `const tpFactorVal = document.getElementById('resFactorsMain').textContent + ' ' + document.getElementById('resFactorsSub').textContent;
      const noZeroC = !tpFactorVal.includes('0.0000') && tpFactorVal.includes('ω');` +
@@ -569,24 +570,34 @@ print(json.dumps({'bad':bad,'names':n,'sheets':[x in wb for x in ['Register','PS
      const step2UscOk = step2UscTrace.includes('psia') && step2UscTrace.includes('in²') && step2UscTrace.includes('C_USC');` +
     click('#navTabScenarios') + click('[data-scenario="fire_liquid"]') +
     `const step1UscTxt = document.getElementById('scenarioInputContainer').innerText;
-     const step1UscOk = step1UscTxt.includes('ft') && !step1UscTxt.includes('SI inputs only');` +
+     const step1UscOk = step1UscTxt.includes('ft') && !step1UscTxt.includes('SI inputs only');
+     const pidAddons = [...document.querySelectorAll('#pidScenarioIdentifierPanel .unit-addon')].map(e => e.textContent.trim());
+     const pidUscOk = pidAddons.includes('psig') && pidAddons.includes('lb/hr') && pidAddons.includes('MMBTU/hr') && !pidAddons.includes('barg') && !pidAddons.includes('kg/h') && !pidAddons.includes('kW');
+     const trace1aTxt = document.getElementById('scenarioTraceContainer').innerText;
+     const trace1aUscOk = trace1aTxt.includes('25.0 ft') && trace1aTxt.includes('BTU/hr') && trace1aTxt.includes('BTU/lb') && trace1aTxt.includes('MMBTU/hr');` +
     click('#btnUnitSI') + click('#navTabSizing') +
-    `return noZeroC && step2UscOk && step1UscOk ? 'Two-phase ' + tpFactorVal.trim() + ' + Step 1/2 USC traces OK' : false;`);
+    `return noZeroC && step2UscOk && step1UscOk && pidUscOk && trace1aUscOk ? 'Two-phase + Step 1 P&ID/1A & Step 2 USC parity OK' : false;`);
 
-  await step('R7 Live Validation section 10/10 PASS, v2.4.0 stamp, Disclaimer & zero unofficial standard URLs',
-    `const valBadge = document.getElementById('validationSummaryBadge')?.textContent || '';
+  await step('R7 Live Validation 10/10 PASS, v2.4.1 cache-busting tags on all local assets, Disclaimer & zero unofficial URLs',
+    `const ver = window.PSVEngine.APP_VERSION;
+     const valBadge = document.getElementById('validationSummaryBadge')?.textContent || '';
      const valRows = document.querySelectorAll('#validationBenchmarksTbody tr').length;
      const verPill = document.getElementById('btnJumpValidation')?.textContent || '';
+     const localAssets = [
+       ...[...document.querySelectorAll('link[rel="stylesheet"][href]')].map(e => e.getAttribute('href')),
+       ...[...document.querySelectorAll('script[src]')].map(e => e.getAttribute('src'))
+     ].filter(u => u && !/^https?:/.test(u));
+     const cacheBusted = localAssets.length >= 13 && localAssets.every(u => u.includes('?v=' + ver));
      const files = await Promise.all(['index.html','app.js','functions/api/ask-psv.js'].map(f => fetch(f).then(r => r.text())));
      const badUrl = files.some(t => /psvshop\\.ir|energy-steel\\.com|eballotprodstorage/i.test(t));
      const faqTxt = document.body.textContent;
      const hasNpsh = faqTxt.includes('max(1.0 m') && faqTxt.includes('0.10 × NPSHr');
      document.getElementById('navTabIpds').click(); await new Promise(r=>setTimeout(r,120));
      const ipdsTxt = document.getElementById('ipdsPrintableSheet').innerText;
-     const ipdsStamp = ipdsTxt.includes('v2.4.0') && /ENGINEERING DISCLAIMER/i.test(ipdsTxt);
+     const ipdsStamp = ipdsTxt.includes('v' + ver) && /ENGINEERING DISCLAIMER/i.test(ipdsTxt);
      document.getElementById('navTabSizing').click(); await new Promise(r=>setTimeout(r,100));
-     return valRows === 10 && valBadge.includes('10/10 PASS') && verPill.includes('2.4.0') && !badUrl && hasNpsh && ipdsStamp
-       ? valBadge + ' | 0 unofficial URLs | IPDS v2.4.0 stamp OK' : false;`);
+     return valRows === 10 && valBadge.includes('10/10 PASS') && verPill.includes(ver) && cacheBusted && !badUrl && hasNpsh && ipdsStamp
+       ? valBadge + ' | ' + localAssets.length + ' assets ?v=' + ver + ' | IPDS v' + ver + ' OK' : false;`);
 
   for (const [vw, vh] of [[1440, 900], [1280, 800], [390, 844], [375, 812]]) {
     await send('Emulation.setDeviceMetricsOverride', { width: vw, height: vh, deviceScaleFactor: 1, mobile: vw < 768 });

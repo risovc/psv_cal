@@ -38,10 +38,10 @@ function check(name, fn) {
 // ---------------------------------------------------------------------------
 // 1. Live 10-Case Published Benchmark Suite
 // ---------------------------------------------------------------------------
-check('Suite metadata & version v2.4.0 exported', () => {
-  assert.strictEqual(E.APP_VERSION, '2.4.0');
+check('Suite metadata & version v2.4.1 exported', () => {
+  assert.strictEqual(E.APP_VERSION, '2.4.1');
   assert.ok(typeof E.ENGINEERING_DISCLAIMER === 'string' && E.ENGINEERING_DISCLAIMER.length > 60);
-  assert.ok(Array.isArray(E.VERSION_CHANGELOG) && E.VERSION_CHANGELOG.length >= 2);
+  assert.ok(Array.isArray(E.VERSION_CHANGELOG) && E.VERSION_CHANGELOG.length >= 3);
 });
 
 const bmResults = E.runValidationBenchmarks(cvTool);
