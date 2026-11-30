@@ -17,12 +17,21 @@
  */
 
 const PSVEngine = (() => {
-  const APP_VERSION = '2.4.0';
+  const APP_VERSION = '2.4.1';
   const APP_RELEASE_DATE = '2026-11-30';
   const ENGINEERING_DISCLAIMER =
     'PRELIMINARY ENGINEERING SIZING ONLY — PSVCalc Pro is intended for preliminary sizing, screening, and independent cross-checking. Always verify results against current published editions of API 520, API 521, API 526, API 610, ASME BPVC, and IEC 60534, and confirm final valve selection with vendor-certified capacities and actual orifice areas. Final design responsibility rests with the Engineer of Record.';
 
   const VERSION_CHANGELOG = [
+    {
+      version: '2.4.1',
+      date: '2026-11-30',
+      highlights: [
+        'Added ?v=2.4.1 cache-busting version query strings to all local CSS/JS assets and explicit /tools/*.js revalidation headers so deploys never pair new HTML with cached scripts.',
+        'Halted Pressure Ladder, Axial Hydraulic Profile, and Kb chart rendering on invalid sizing inputs (eliminating non-numeric SVG attribute console warnings).',
+        'Completed full USC unit parity across the Step 1 P&ID boundary panel (psig, lb/hr, MMBTU/hr) and Step 1 scenario calculation traces (including 1A wetted fire ft², BTU/hr, BTU/lb, ft).'
+      ]
+    },
     {
       version: '2.4.0',
       date: '2026-11-30',

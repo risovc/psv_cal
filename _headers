@@ -8,6 +8,8 @@
 # Always revalidate app code so users get fixes immediately after a deploy
 /*.js
   Cache-Control: public, max-age=0, must-revalidate
+/tools/*.js
+  Cache-Control: public, max-age=0, must-revalidate
 /*.css
   Cache-Control: public, max-age=0, must-revalidate
 /index.html

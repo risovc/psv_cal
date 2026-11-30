@@ -548,6 +548,7 @@
       else if (t === 'density') el.textContent = isUSC() ? 'lb/ft³' : 'kg/m³';
       else if (t === 'length') el.textContent = isUSC() ? 'ft' : 'm';
       else if (t === 'latent') el.textContent = isUSC() ? 'BTU/lb' : 'kJ/kg';
+      else if (t === 'heatDuty') el.textContent = isUSC() ? 'MMBTU/hr' : 'kW';
       else if (t === 'mw') el.textContent = isUSC() ? 'lb/lbmol' : 'kg/kmol';
       else if (t === 'visc') el.textContent = isUSC() ? 'cP' : 'mPa·s (cP)';
       else if (t === 'area') el.textContent = isUSC() ? 'in²' : 'mm²';
@@ -1142,7 +1143,9 @@
       ? U.barToPsi(p.cvUpstreamPressBarg).toFixed(1)
       : Number(p.cvUpstreamPressBarg).toFixed(2);
     document.getElementById('pidInpCvRated').value = Number(p.cvRatedMaxCv || 0).toFixed(1);
-    document.getElementById('pidInpReboilerDuty').value = Number(p.reboilerNormalDutyKw || 0).toFixed(0);
+    document.getElementById('pidInpReboilerDuty').value = isUSC()
+      ? U.kwToMmbtuHr(Number(p.reboilerNormalDutyKw || 0)).toFixed(2)
+      : Number(p.reboilerNormalDutyKw || 0).toFixed(0);
     document.getElementById('pidInpReboilerSurge').value = Number(p.reboilerSurgeFactor || 1.5).toFixed(2);
     document.getElementById('pidInpExchHpPress').value = isUSC()
       ? U.barToPsi(p.exchangerHpBarg || 0).toFixed(1)
@@ -1175,7 +1178,8 @@
     p.cvRatedMaxCv = num('pidInpCvRated', 48);
     p.hasUpstreamControlValve = p.cvRatedMaxCv > 0 && p.cvUpstreamPressBarg > 0;
 
-    p.reboilerNormalDutyKw = num('pidInpReboilerDuty', 0);
+    const rawRebDuty = num('pidInpReboilerDuty', 0);
+    p.reboilerNormalDutyKw = isUSC() ? U.mmbtuHrToKw(rawRebDuty) : rawRebDuty;
     p.reboilerSurgeFactor = num('pidInpReboilerSurge', 1.5);
     p.hasReboilerOrHeater = p.reboilerNormalDutyKw > 0;
 
@@ -1214,7 +1218,7 @@
 
         <!-- Exchanger / Reboiler Node -->
         <rect x="10" y="116" width="118" height="36" rx="6" fill="${rebCred || trCred ? 'rgba(2,132,199,0.12)' : 'rgba(148,163,184,0.08)'}" stroke="${rebCred || trCred ? '#0284c7' : '#cbd5e1'}" stroke-width="1.5" />
-        <text x="69" y="131" text-anchor="middle" font-size="8" font-weight="800" fill="#0f172a" font-family="JetBrains Mono">Reb: ${p.reboilerNormalDutyKw}kW × ${p.reboilerSurgeFactor}</text>
+        <text x="69" y="131" text-anchor="middle" font-size="8" font-weight="800" fill="#0f172a" font-family="JetBrains Mono">Reb: ${isUSC() ? `${U.kwToMmbtuHr(Number(p.reboilerNormalDutyKw || 0)).toFixed(1)} MMBTU/h` : `${Math.round(Number(p.reboilerNormalDutyKw || 0))} kW`} × ${p.reboilerSurgeFactor}</text>
         <text x="69" y="144" text-anchor="middle" font-size="7.8" font-weight="700" fill="${trCred ? '#dc2626' : '#475569'}" font-family="JetBrains Mono">Tube P_HP: ${fmtPressG(p.exchangerHpBarg)}</text>
 
         <!-- Feed Arrows into Protected Equipment -->
@@ -2501,7 +2505,27 @@
     const svgEl = document.getElementById('scenarioSvgContainer');
 
     if (activeObj.scenarioKey === 'fire_liquid') {
-      traceEl.innerHTML = `
+      const m2ToFt2 = 10.7639104;
+      const totFt2 = activeObj.totalAreaM2 * m2ToFt2;
+      const shFt2 = (activeObj.shellWettedAreaM2 ?? 0) * m2ToFt2;
+      const hdFt2 = (activeObj.headsWettedAreaM2 ?? 0) * m2ToFt2;
+      const hEffFt = U.mToFt(activeObj.hEffM);
+      const lambdaBtuLb = U.kjKgToBtuLb(activeObj.latentHeatKjKg);
+      const qBtuHr = activeObj.heatDutyMmbtuHr * 1e6;
+      traceEl.innerHTML = isUSC() ? `
+        <div class="eq-step-card">
+          <div class="eq-step-header">1. Effective Wetted Surface Area (A_ws ≤ 25.0 ft above grade)</div>
+          <div class="eq-symbolic">API 521 §4.4.13.2.4 wetted surface geometry up to 25.0 ft (7.62 m) pool-fire flame height</div>
+          <div class="eq-substitution">Total Vessel Area = ${totFt2.toFixed(1)} ft² | Shell Wetted = ${shFt2.toFixed(1)} ft² + Partial Heads = ${hdFt2.toFixed(1)} ft² | h_eff = ${hEffFt.toFixed(2)} ft</div>
+          <div class="eq-result">A_ws = ${activeObj.wettedAreaFt2.toFixed(1)} ft² (${activeObj.wettedAreaM2.toFixed(2)} m²)</div>
+        </div>
+        <div class="eq-step-card">
+          <div class="eq-step-header">2. API 521 Pool Fire Heat Absorption (Q) &amp; Relief Load (W)</div>
+          <div class="eq-symbolic">Q (BTU/hr) = ${activeObj.cFireUSC.toLocaleString()} × F × A_ws^0.82   |   W = Q / λ</div>
+          <div class="eq-substitution">Q = ${activeObj.cFireUSC.toLocaleString()} × ${activeObj.envFactorF.toFixed(2)} × (${activeObj.wettedAreaFt2.toFixed(1)})^0.82 = ${activeObj.heatDutyMmbtuHr.toFixed(2)} MMBTU/hr (${activeObj.heatDutyKw.toFixed(1)} kW)</div>
+          <div class="eq-result">W_fire = ${Math.round(qBtuHr).toLocaleString()} BTU/hr / ${lambdaBtuLb.toFixed(1)} BTU/lb = ${fmtFlow(activeObj.reliefRateKgHr)}</div>
+        </div>
+      ` : `
         <div class="eq-step-card">
           <div class="eq-step-header">1. Effective Wetted Surface Area (A_ws ≤ 7.62 m above grade)</div>
           <div class="eq-symbolic">${activeObj.geometryFormulaNote}</div>
@@ -2520,13 +2544,13 @@
         <div class="eq-step-card">
           <div class="eq-step-header">1. Control Valve Full Fail-Open Capacity (IEC 60534-2-1)</div>
           <div class="eq-symbolic">${activeObj.equationNote}</div>
-          <div class="eq-substitution">Total Cv = ${activeObj.totalCv.toFixed(1)} | P_up = ${activeObj.P_upBara.toFixed(2)} bara → P₁ = ${activeObj.P_1Bara.toFixed(2)} bara</div>
+          <div class="eq-substitution">Total Cv = ${activeObj.totalCv.toFixed(1)} | P_up = ${fmtPressA(activeObj.P_upBara)} → P₁ = ${fmtPressA(activeObj.P_1Bara)}</div>
           <div class="eq-result">W_cv,max = ${fmtFlow(activeObj.maxCvFlowKgHr)}</div>
         </div>
         <div class="eq-step-card">
           <div class="eq-step-header">2. Net Required Relief Load After Normal Outlet Flow Credit</div>
-          <div class="eq-symbolic">W_net = W_cv,max - W_normal_credit</div>
-          <div class="eq-substitution">W_net = ${activeObj.maxCvFlowKgHr.toFixed(0)} - ${activeObj.normalFlowCreditKgHr.toFixed(0)} kg/h</div>
+          <div class="eq-symbolic">W_net = W_cv,max − W_normal_credit</div>
+          <div class="eq-substitution">W_net = ${fmtFlow(activeObj.maxCvFlowKgHr)} − ${fmtFlow(activeObj.normalFlowCreditKgHr)}</div>
           <div class="eq-result">W_relief = ${fmtFlow(activeObj.reliefRateKgHr)}</div>
         </div>
       `;
@@ -2535,17 +2559,18 @@
       const trFormula = !isGasTr
         ? 'W = 3600 × Cd × A_break × √[ 2 × ρ × (P_HP − P_LP) ]'
         : (activeObj.isCritical
-          ? 'r = P_LP/P_HP ≤ r_c = [2/(k+1)]^(k/(k−1)) → CRITICAL: W = C_SI × Cd × A_break × P_HP × √(M/(Z·T))'
-          : 'r = P_LP/P_HP > r_c → SUBCRITICAL: W = (Cd × A_break × F₂ / 17.91) × √[ M·P_HP·(P_HP − P_LP)/(Z·T) ]');
+          ? 'r = P_LP/P_HP ≤ r_c = [2/(k+1)]^(k/(k−1)) → CRITICAL: W = C × Cd × A_break × P_HP × √(M/(Z·T))'
+          : 'r = P_LP/P_HP > r_c → SUBCRITICAL: F₂ orifice expansion equation');
       const trSub = isGasTr && Number.isFinite(activeObj.criticalPressureRatio)
-        ? `P_HP = ${activeObj.P_hpBara.toFixed(2)} bara → P_LP,rel = ${activeObj.P_lpBara.toFixed(2)} bara | r = ${activeObj.pressureRatio.toFixed(3)} vs r_c = ${activeObj.criticalPressureRatio.toFixed(3)}${Number.isFinite(activeObj.F2) ? ` | F₂ = ${activeObj.F2.toFixed(4)}` : ''} (${activeObj.flowRegime})`
-        : `P_HP = ${activeObj.P_hpBara.toFixed(2)} bara → P_LP,rel = ${activeObj.P_lpBara.toFixed(2)} bara (${activeObj.flowRegime || 'LIQUID'})`;
+        ? `P_HP = ${fmtPressA(activeObj.P_hpBara)} → P_LP,rel = ${fmtPressA(activeObj.P_lpBara)} | r = ${activeObj.pressureRatio.toFixed(3)} vs r_c = ${activeObj.criticalPressureRatio.toFixed(3)}${Number.isFinite(activeObj.F2) ? ` | F₂ = ${activeObj.F2.toFixed(4)}` : ''} (${activeObj.flowRegime})`
+        : `P_HP = ${fmtPressA(activeObj.P_hpBara)} → P_LP,rel = ${fmtPressA(activeObj.P_lpBara)} (${activeObj.flowRegime || 'LIQUID'})`;
+      const dTxt = isUSC() ? `${U.mmToIn(activeObj.tubeIdMm).toFixed(3)} in (${activeObj.tubeIdMm.toFixed(1)} mm)` : `${activeObj.tubeIdMm.toFixed(1)} mm`;
       traceEl.innerHTML = `
         <div class="eq-step-card">
           <div class="eq-step-header">1. Double-Ended Guillotine Tube Break Area (2 × A_tube)</div>
           <div class="eq-symbolic">A_break = 2 × (π / 4) × d_tube²</div>
-          <div class="eq-substitution">d_tube = ${activeObj.tubeIdMm.toFixed(1)} mm → Single Tube = ${activeObj.singleTubeAreaMm2.toFixed(1)} mm²</div>
-          <div class="eq-result">A_break = ${activeObj.totalBreakAreaMm2.toFixed(1)} mm² (Cd = ${activeObj.Cd})</div>
+          <div class="eq-substitution">d_tube = ${dTxt} → Single Tube = ${fmtArea(activeObj.singleTubeAreaMm2)}</div>
+          <div class="eq-result">A_break = ${fmtArea(activeObj.totalBreakAreaMm2)} (Cd = ${activeObj.Cd})</div>
         </div>
         <div class="eq-step-card">
           <div class="eq-step-header">2. HP-to-LP Orifice Discharge Relief Load (API 521 §4.4.14)</div>
@@ -2559,13 +2584,13 @@
         <div class="eq-step-card">
           <div class="eq-step-header">1. Gas Temperature at Relieving Pressure</div>
           <div class="eq-symbolic">T₁ = T_n × P₁ / P_n</div>
-          <div class="eq-substitution">P₁ = ${activeObj.P1Psia.toFixed(1)} psia (21% OP), P_n = ${(activeObj.PnBara * 14.5038).toFixed(1)} psia</div>
-          <div class="eq-result">T₁ = ${activeObj.T1R.toFixed(1)} °R (${activeObj.T1C.toFixed(1)} °C), T_w = ${activeObj.TwR.toFixed(1)} °R</div>
+          <div class="eq-substitution">P₁ = ${fmtPressA(activeObj.P1Bara)} (21% OP), P_n = ${fmtPressA(activeObj.PnBara)}</div>
+          <div class="eq-result">T₁ = ${activeObj.T1R.toFixed(1)} °R (${fmtTemp(activeObj.T1C)}), T_w = ${activeObj.TwR.toFixed(1)} °R</div>
         </div>
         <div class="eq-step-card">
           <div class="eq-step-header">2. Unwetted Vessel Relief Load (API 521 §4.4.13.2.7)</div>
           <div class="eq-symbolic">W (lb/h) = 0.2772 × √(M × P₁) × A' × (T_w − T₁)^1.25 / T₁^1.1506</div>
-          <div class="eq-substitution">A' = ${activeObj.exposedAreaFt2.toFixed(1)} ft² (${activeObj.exposedAreaM2.toFixed(1)} m²)</div>
+          <div class="eq-substitution">A' = ${isUSC() ? `${activeObj.exposedAreaFt2.toFixed(1)} ft² (${activeObj.exposedAreaM2.toFixed(1)} m²)` : `${activeObj.exposedAreaM2.toFixed(1)} m² (${activeObj.exposedAreaFt2.toFixed(1)} ft²)`}</div>
           <div class="eq-result">W = ${fmtFlow(activeObj.reliefRateKgHr)}${activeObj.wallTempWarning ? ' — ⚠ ' + activeObj.wallTempWarning : ''}</div>
         </div>
       `;
@@ -2581,11 +2606,27 @@
         <div class="eq-step-card">
           <div class="eq-step-header">2. Estimated API 520 Orifice Area for Blocked Outlet</div>
           <div class="eq-symbolic">A_req evaluated at OP = ${activeObj.allowedOverpressurePct.toFixed(0)}%</div>
-          <div class="eq-result">A_req = ${activeObj.reqAreaMm2.toFixed(1)} mm² (${activeObj.reqAreaIn2.toFixed(3)} in²) → Orifice ${activeObj.orifice.letter}</div>
+          <div class="eq-result">A_req = ${fmtArea(activeObj.reqAreaMm2)} → Orifice ${activeObj.orifice.letter}</div>
         </div>
       `;
     } else if (activeObj.scenarioKey === 'abnormal_heat') {
-      traceEl.innerHTML = `
+      const qNormU = U.kwToMmbtuHr(activeObj.normalDutyKw);
+      const qCondU = U.kwToMmbtuHr(activeObj.condenserCreditKw);
+      const lamU = U.kjKgToBtuLb(activeObj.latentHeatKjKg);
+      traceEl.innerHTML = isUSC() ? `
+        <div class="eq-step-card">
+          <div class="eq-step-header">1. Abnormal Reboiler / Heater Fail-Open Duty (API 521 §4.4.5)</div>
+          <div class="eq-symbolic">Q_net = max(0, Q_normal × F_surge − Q_cond,credit)</div>
+          <div class="eq-substitution">Q_abn = ${qNormU.toFixed(2)} MMBTU/hr × ${activeObj.abnormalSurgeFactor.toFixed(2)} − ${qCondU.toFixed(2)} MMBTU/hr = ${activeObj.netHeatDutyMmbtuHr.toFixed(2)} MMBTU/hr (${activeObj.netHeatDutyKw.toFixed(1)} kW)</div>
+          <div class="eq-result">Q_net = ${activeObj.netHeatDutyMmbtuHr.toFixed(2)} MMBTU/hr</div>
+        </div>
+        <div class="eq-step-card">
+          <div class="eq-step-header">2. Vapor Boilup Relief Rate &amp; Orifice Area (OP = 10%)</div>
+          <div class="eq-symbolic">W_boilup = (Q_net × 10⁶ BTU/hr) / λ (BTU/lb)</div>
+          <div class="eq-substitution">W = (${Math.round(activeObj.netHeatDutyMmbtuHr * 1e6).toLocaleString()} BTU/hr) / ${lamU.toFixed(1)} BTU/lb = ${fmtFlow(activeObj.reliefRateKgHr)}</div>
+          <div class="eq-result">A_req = ${fmtArea(activeObj.reqAreaMm2)} → Orifice ${activeObj.orifice.letter}</div>
+        </div>
+      ` : `
         <div class="eq-step-card">
           <div class="eq-step-header">1. Abnormal Reboiler / Heater Fail-Open Duty (API 521 §4.4.5)</div>
           <div class="eq-symbolic">Q_net = max(0, Q_normal × F_surge − Q_cond,credit)</div>
@@ -2596,7 +2637,7 @@
           <div class="eq-step-header">2. Vapor Boilup Relief Rate &amp; Orifice Area (OP = 10%)</div>
           <div class="eq-symbolic">W_boilup = (3600 × Q_net) / λ</div>
           <div class="eq-substitution">W = (3600 × ${activeObj.netHeatDutyKw.toFixed(1)}) / ${activeObj.latentHeatKjKg.toFixed(1)} = ${fmtFlow(activeObj.reliefRateKgHr)}</div>
-          <div class="eq-result">A_req = ${activeObj.reqAreaMm2.toFixed(1)} mm² (${activeObj.reqAreaIn2.toFixed(3)} in²) → Orifice ${activeObj.orifice.letter}</div>
+          <div class="eq-result">A_req = ${fmtArea(activeObj.reqAreaMm2)} → Orifice ${activeObj.orifice.letter}</div>
         </div>
       `;
     } else if (activeObj.scenarioKey === 'gas_blowby' || activeObj.scenarioKey === 'column_unbalanced' || activeObj.scenarioKey === 'fire_supercritical') {
@@ -2613,7 +2654,7 @@
               <div class="eq-step-header">Stepwise table — W = Q·β_T/C_p at P₁ = ${fmtPressA(activeObj.P1_bara_relieving)} (${activeObj.isSupercritical ? 'P₁ ≥ pseudo-critical P' : 'P₁ below pseudo-critical P — check whether the latent-heat case applies'})</div>
               <div class="table-responsive"><table class="eng-table" style="font-size:0.72rem;">
                 <thead><tr><th>T</th><th>ρ</th><th>C_p</th><th>β_T</th><th>W</th><th>MW / Z / k</th><th>A_req</th><th>t</th></tr></thead>
-                <tbody>${st.map((s, i) => `<tr class="${i === gi ? 'row-governing' : ''}"><td class="mono">${fmtTemp(s.T_C)}</td><td class="mono">${Number(s.rho).toFixed(1)}</td><td class="mono">${(Number(s.cpMass) / 1000).toFixed(3)} kJ/kg·K</td><td class="mono">${Number(s.betaT_perK).toExponential(3)} /K</td><td class="mono">${fmtFlow(s.W_kgHr)}</td><td class="mono">${Number(s.mw).toFixed(1)} / ${Number(s.Z).toFixed(3)} / ${Number(s.kUsed).toFixed(3)}</td><td class="mono">${fmtArea(s.areaMm2)}</td><td class="mono">${Number.isFinite(s.tCum_s) ? (s.tCum_s / 60).toFixed(1) + ' min' : '—'}</td></tr>`).join('')}</tbody>
+                <tbody>${st.map((s, i) => `<tr class="${i === gi ? 'row-governing' : ''}"><td class="mono">${fmtTemp(s.T_C)}</td><td class="mono">${isUSC() ? U.kgm3ToLbft3(Number(s.rho)).toFixed(2) + ' lb/ft³' : Number(s.rho).toFixed(1) + ' kg/m³'}</td><td class="mono">${isUSC() ? U.kjKgKToBtuLbF(Number(s.cpMass) / 1000).toFixed(3) + ' BTU/lb·°F' : (Number(s.cpMass) / 1000).toFixed(3) + ' kJ/kg·K'}</td><td class="mono">${Number(s.betaT_perK).toExponential(3)} /K</td><td class="mono">${fmtFlow(s.W_kgHr)}</td><td class="mono">${Number(s.mw).toFixed(1)} / ${Number(s.Z).toFixed(3)} / ${Number(s.kUsed).toFixed(3)}</td><td class="mono">${fmtArea(s.areaMm2)}</td><td class="mono">${Number.isFinite(s.tCum_s) ? (s.tCum_s / 60).toFixed(1) + ' min' : '—'}</td></tr>`).join('')}</tbody>
               </table></div>
               ${(activeObj.warnings || []).length ? `<div style="font-size:0.72rem;color:var(--warn-text);margin-top:0.3rem;">${activeObj.warnings.map(escapeHtml).join('<br>')}</div>` : ''}
             </div>`;
@@ -2624,22 +2665,25 @@
       html += `
         <div class="eq-step-card">
           <div class="eq-step-header">Estimated API 520 Orifice Area (OP = ${activeObj.allowedOverpressurePct.toFixed(0)}%, ${activeObj.phaseForScen} service)</div>
-          <div class="eq-result">W = ${fmtFlow(activeObj.reliefRateKgHr)} → A_req = ${activeObj.reqAreaMm2.toFixed(1)} mm² (${activeObj.reqAreaIn2.toFixed(3)} in²) → Orifice ${activeObj.orifice.letter}</div>
+          <div class="eq-result">W = ${fmtFlow(activeObj.reliefRateKgHr)} → A_req = ${fmtArea(activeObj.reqAreaMm2)} → Orifice ${activeObj.orifice.letter}</div>
         </div>`;
       traceEl.innerHTML = html;
     } else {
       const th = state.tag.scenarios.thermalExpansion;
+      const thSub = isUSC()
+        ? `α_v = ${(th.alphaVPerC / 1.8).toExponential(3)} 1/°F · Q = ${U.kwToMmbtuHr(th.heatInputKw).toFixed(3)} MMBTU/hr · Cp = ${U.kjKgKToBtuLbF(th.cpLiqKjKgK).toFixed(3)} BTU/(lb·°F)`
+        : `α_v = ${th.alphaVPerC} 1/°C · Q = ${th.heatInputKw} kW · Cp = ${th.cpLiqKjKgK} kJ/(kg·K)`;
       traceEl.innerHTML = `
         <div class="eq-step-card">
           <div class="eq-step-header">1. Blocked-In Liquid Thermal Expansion (API 521 §4.4.12)</div>
-          <div class="eq-symbolic">W = (3600 × α_v × Q) / Cp</div>
-          <div class="eq-substitution">α_v = ${th.alphaVPerC} 1/°C · Q = ${th.heatInputKw} kW · Cp = ${th.cpLiqKjKgK} kJ/(kg·K)</div>
+          <div class="eq-symbolic">${isUSC() ? 'W (lb/hr) = (α_v · Q_BTU/hr) / Cp_BTU/(lb·°F)' : 'W = (3600 × α_v × Q) / Cp'}</div>
+          <div class="eq-substitution">${thSub}</div>
           <div class="eq-result">W_thermal = ${fmtFlow(activeObj.reliefRateKgHr)}</div>
         </div>
         <div class="eq-step-card">
           <div class="eq-step-header">2. Estimated API 520 Orifice Area for Thermal Expansion</div>
           <div class="eq-symbolic">A_req evaluated at OP = ${activeObj.allowedOverpressurePct.toFixed(0)}% (Liquid Service)</div>
-          <div class="eq-result">A_req = ${activeObj.reqAreaMm2.toFixed(1)} mm² (${activeObj.reqAreaIn2.toFixed(3)} in²) → Orifice ${activeObj.orifice.letter}</div>
+          <div class="eq-result">A_req = ${fmtArea(activeObj.reqAreaMm2)} → Orifice ${activeObj.orifice.letter}</div>
         </div>
       `;
     }
@@ -2648,12 +2692,14 @@
       const sw = calcSwellForFire(state.tag, activeObj);
       if (sw) {
         const bad = sw.twoPhaseVentingLikely;
+        const jgTxt = isUSC() ? `${U.mToFt(Number(sw.jg)).toFixed(4)} ft/s` : `${Number(sw.jg).toFixed(4)} m/s`;
+        const uInfTxt = isUSC() ? `${U.mToFt(Number(sw.Uinf)).toFixed(4)} ft/s` : `${Number(sw.Uinf).toFixed(4)} m/s`;
         traceEl.insertAdjacentHTML('beforeend', `
           <div class="eq-step-card" style="border-left:4px solid ${bad ? '#dc2626' : '#16a34a'};">
             <div class="eq-step-header">3. DIERS Level-Swell Screen (drift-flux, ${escapeHtml(sw.C0 === 1.2 ? 'bubbly' : 'churn-turbulent')} C₀ = ${sw.C0})</div>
             <div class="eq-symbolic">j_g = W/(ρ_v·A) · U∞ = 1.53·[σ·g·(ρ_l − ρ_v)/ρ_l²]^¼ · ψ = j_g/U∞ → ᾱ · H_swell = H_liq/(1 − ᾱ)</div>
-            <div class="eq-substitution">j_g = ${Number(sw.jg).toFixed(4)} m/s · U∞ = ${Number(sw.Uinf).toFixed(4)} m/s · ψ = ${Number(sw.psi).toFixed(3)} → ᾱ = ${Number(sw.alphaBar).toFixed(3)} vs α₀ = ${Number(sw.alpha0).toFixed(3)}</div>
-            <div class="eq-result">H_swell = ${Number(sw.hSwellM).toFixed(2)} m (nozzle at ${Number(sw.nozzleElevM).toFixed(2)} m) → ${bad ? 'TWO-PHASE VENTING LIKELY — size the PSV with the two-phase (ω / HDI) method' : 'vapour-only venting (no entrainment to the nozzle)'}${sw.ventQualityEstimate != null ? ` · x₀ ≈ ${Number(sw.ventQualityEstimate).toFixed(4)}` : ''}</div>
+            <div class="eq-substitution">j_g = ${jgTxt} · U∞ = ${uInfTxt} · ψ = ${Number(sw.psi).toFixed(3)} → ᾱ = ${Number(sw.alphaBar).toFixed(3)} vs α₀ = ${Number(sw.alpha0).toFixed(3)}</div>
+            <div class="eq-result">H_swell = ${fmtHead(Number(sw.hSwellM), 2)} (nozzle at ${fmtHead(Number(sw.nozzleElevM), 2)}) → ${bad ? 'TWO-PHASE VENTING LIKELY — size the PSV with the two-phase (ω / HDI) method' : 'vapour-only venting (no entrainment to the nozzle)'}${sw.ventQualityEstimate != null ? ` · x₀ ≈ ${Number(sw.ventQualityEstimate).toFixed(4)}` : ''}</div>
             ${(sw.warnings || []).length ? `<div style="font-size:0.72rem;color:var(--warn-text);margin-top:0.3rem;">${sw.warnings.map(escapeHtml).join('<br>')}</div>` : ''}
             ${bad ? `<button type="button" class="btn btn-secondary" id="btnSwellToTwoPhase" style="margin-top:0.45rem;">Send fire load to Step 2 as Two-Phase (ω) →</button>` : ''}
           </div>`);
@@ -2687,7 +2733,7 @@
           <td class="mono">${ev.allowedOverpressurePct.toFixed(0)}%</td>
           <td class="mono">${fmtPressA(ev.P1_bara)}</td>
           <td class="mono" style="font-weight:700;">${fmtFlow(ev.reliefRateKgHr)}</td>
-          <td class="mono">${ev.reqAreaMm2.toFixed(1)} mm² (${ev.reqAreaIn2.toFixed(3)} in²)</td>
+          <td class="mono">${fmtArea(ev.reqAreaMm2)}</td>
           <td class="mono" style="font-weight:700;color:var(--accent-primary);">Orifice ${ev.orifice.letter} (${ev.orifice.inletOutFlange})</td>
           <td>
             <button type="button" class="btn btn-secondary btn-apply-scen-row" data-skey="${ev.scenarioKey}" style="padding:0.25rem 0.55rem;font-size:0.74rem;">
@@ -3399,23 +3445,26 @@
     const container = document.getElementById('kbCurveSvgContainer');
     if (!container) return;
 
+    const safeOp = Number.isFinite(sizing.overpressurePct) && sizing.overpressurePct > 0 ? sizing.overpressurePct : 10;
     const xOf = (bpPct) => 42 + (Math.min(60, Math.max(0, bpPct)) / 60) * 310;
     const yOf = (kVal) => 165 - ((Math.min(1.05, Math.max(0.5, kVal)) - 0.5) / 0.55) * 135;
 
     // Sample points from 0% to 55% backpressure for Bellows Vapor (Kb) and Bellows Liquid (Kw)
     const samplePcts = [0, 10, 15, 20, 25, 30, 32, 35, 38, 40, 45, 50];
     const kbVaporPts = samplePcts.map((pct, i) => {
-      const kb = E.computeBackpressureFactor('bellows', pct / 100, sizing.overpressurePct, 'gas');
+      const kb = E.computeBackpressureFactor('bellows', pct / 100, safeOp, 'gas');
       return `${i === 0 ? 'M' : 'L'}${xOf(pct).toFixed(1)},${yOf(kb).toFixed(1)}`;
     }).join(' ');
 
     const kwLiqPts = samplePcts.map((pct, i) => {
-      const kw = E.computeBackpressureFactor('bellows', pct / 100, sizing.overpressurePct, 'liquid');
+      const kw = E.computeBackpressureFactor('bellows', pct / 100, safeOp, 'liquid');
       return `${i === 0 ? 'M' : 'L'}${xOf(pct).toFixed(1)},${yOf(kw).toFixed(1)}`;
     }).join(' ');
 
-    const curBpPct = Math.min(58, Math.max(0, sizing.backpressurePctOfSet));
-    const curK = Math.min(1.0, Math.max(0.52, sizing.Kb));
+    const bpRaw = Number.isFinite(sizing.backpressurePctOfSet) ? sizing.backpressurePctOfSet : 0;
+    const kbRaw = Number.isFinite(sizing.Kb) ? sizing.Kb : 1.0;
+    const curBpPct = Math.min(58, Math.max(0, bpRaw));
+    const curK = Math.min(1.0, Math.max(0.52, kbRaw));
     const cx = xOf(curBpPct);
     const cy = yOf(curK);
 
@@ -3496,12 +3545,30 @@
 
   function renderPressureLadderSvg(sizing) {
     const container = document.getElementById('pressureLadderContainer');
+    if (!container) return;
+    const valid = Boolean(sizing && sizing.isValid !== false && Number.isFinite(sizing.P1_bara) && sizing.P1_bara > 0 && Number.isFinite(sizing.P_setBarg) && sizing.P_setBarg > 0);
+    if (!valid) {
+      const isDp = sizing && sizing.invalidCode === 'DP_NON_POSITIVE';
+      const title = isDp ? 'INVALID — BACKPRESSURE P₂ ≥ RELIEVING P₁ (ΔP ≤ 0)' : 'PRESSURE LADDER SUSPENDED — INVALID SIZING INPUTS';
+      const sub = isDp && Number.isFinite(sizing.P1_bara) && Number.isFinite(sizing.P2_bara)
+        ? `P₁ = ${fmtPressA(sizing.P1_bara)}  vs  P₂ = ${fmtPressA(sizing.P2_bara)} — reduce backpressure or raise set pressure`
+        : 'Correct the highlighted Step 2 input field(s) to plot the pressure relationship ladder';
+      container.innerHTML = `
+        <svg viewBox="0 0 380 195" width="100%" height="195" role="img" aria-label="Pressure Relationship Ladder Suspended">
+          <rect x="16" y="48" width="348" height="92" rx="10" fill="rgba(220,38,38,0.08)" stroke="#fca5a5" stroke-width="1.5" />
+          <text x="190" y="84" text-anchor="middle" font-size="10.2" font-weight="800" fill="#dc2626" font-family="JetBrains Mono">${escapeHtml(title)}</text>
+          <text x="190" y="108" text-anchor="middle" font-size="8.6" font-weight="600" fill="#475569" font-family="JetBrains Mono">${escapeHtml(sub)}</text>
+        </svg>
+      `;
+      return;
+    }
+
     const atm = Number.isFinite(state.tag.atmPressureBara) && state.tag.atmPressureBara > 0 ? state.tag.atmPressureBara : 1.01325;
-    const p1 = Number.isFinite(sizing.P1_bara) ? Math.max(0, sizing.P1_bara) : 0;
-    const pSet = Number.isFinite(sizing.P_setBarg) ? Math.max(0, sizing.P_setBarg) : 0;
+    const p1 = Math.max(0, sizing.P1_bara);
+    const pSet = Math.max(0, sizing.P_setBarg);
     const pOp = Number.isFinite(state.tag.operatingPressureBarg) ? Math.max(0, state.tag.operatingPressureBarg) : 0;
     const p2 = Number.isFinite(sizing.P2_bara) ? Math.max(0, sizing.P2_bara) : 0;
-    const opExceedsSet = Number.isFinite(state.tag.operatingPressureBarg) && Number.isFinite(sizing.P_setBarg) && pOp >= pSet && pSet > 0;
+    const opExceedsSet = Number.isFinite(state.tag.operatingPressureBarg) && pOp >= pSet && pSet > 0;
 
     const P_max = Math.max(1, p1 * 1.12, p2 * 1.12, (pOp + atm) * 1.12);
     const yScale = (pBara) => 170 - Math.min(145, Math.max(10, (pBara / P_max) * 145));
@@ -3724,7 +3791,26 @@
     const container = document.getElementById('hydraulicPressureProfileSvgContainer');
     if (!container) return;
 
-    const pAtm = state.tag.atmPressureBara || 1.01325;
+    const validProfile = Boolean(
+      sizing && sizing.isValid !== false &&
+      Number.isFinite(sizing.P1_bara) && sizing.P1_bara > 0 &&
+      hyd && hyd.inlet && hyd.outlet &&
+      Number.isFinite(hyd.inlet.dP_totalBar) &&
+      Number.isFinite(hyd.outlet.totalBackBarg) &&
+      Number.isFinite(hyd.outlet.superimposedBackBarg)
+    );
+    if (!validProfile) {
+      container.innerHTML = `
+        <svg viewBox="0 0 920 148" width="100%" height="148" role="img" aria-label="Axial Hydraulic Pressure Profile Suspended">
+          <rect x="60" y="34" width="800" height="78" rx="10" fill="rgba(220,38,38,0.08)" stroke="#fca5a5" stroke-width="1.5" />
+          <text x="460" y="68" text-anchor="middle" font-size="11.5" font-weight="800" fill="#dc2626" font-family="JetBrains Mono">AXIAL HYDRAULIC PRESSURE PROFILE SUSPENDED — INVALID STEP 2 SIZING INPUTS</text>
+          <text x="460" y="90" text-anchor="middle" font-size="9.5" font-weight="600" fill="#475569" font-family="JetBrains Mono">Resolve highlighted Step 2 validation errors to compute inlet / nozzle / tailpipe axial pressures.</text>
+        </svg>
+      `;
+      return;
+    }
+
+    const pAtm = Number.isFinite(state.tag.atmPressureBara) && state.tag.atmPressureBara > 0 ? state.tag.atmPressureBara : 1.01325;
     const pVesselBara = sizing.P1_bara;
     const pInletFlangeBara = Math.max(pAtm, pVesselBara - hyd.inlet.dP_totalBar);
     const pNozzleThroatBara = sizing.Pcf_bara > 0
@@ -5728,6 +5814,7 @@
           syncVesselToDomInputs();
           syncPidSystemToDomInputs();
           syncPlant3dControlsToDom();
+          renderScenarioForm();
           recomputeAll();
           if (window.PSVTools) window.PSVTools.notifyUnitChange();
         }
