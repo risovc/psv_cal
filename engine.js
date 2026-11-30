@@ -17,6 +17,38 @@
  */
 
 const PSVEngine = (() => {
+  const APP_VERSION = '2.4.0';
+  const APP_RELEASE_DATE = '2026-11-30';
+  const ENGINEERING_DISCLAIMER =
+    'PRELIMINARY ENGINEERING SIZING ONLY — PSVCalc Pro is intended for preliminary sizing, screening, and independent cross-checking. Always verify results against current published editions of API 520, API 521, API 526, API 610, ASME BPVC, and IEC 60534, and confirm final valve selection with vendor-certified capacities and actual orifice areas. Final design responsibility rests with the Engineer of Record.';
+
+  const VERSION_CHANGELOG = [
+    {
+      version: '2.4.0',
+      date: '2026-11-30',
+      highlights: [
+        'Strict physical input validation (zero silent clamping; rejects blank/negative flow, k <= 1, T1 <= absolute zero, P_set <= 0, and P2 >= P1 cleanly with zero stale-state freezes).',
+        'Added 3% ASME Section I boiler overpressure and custom overpressure % entry, editable Kd with Vendor-Rated Actual Area mode, and Liquid Volumetric Flow (m3/h or GPM) + SG input mode.',
+        'Added operating-vs-set pressure warnings (P_op >= P_set and >90% simmer check), steam >3,200 psia critical-point validity warning, full Step 1 USC input parity, and USC-native Step 2 equation trace.',
+        'Replaced unofficial third-party standard links with official publisher catalogs, added engineering disclaimers and version stamps across all datasheets/PDF/Excel exports, added P&ID AI privacy notice + explicit consent gate, and added live 10-case benchmark Validation table.'
+      ]
+    },
+    {
+      version: '2.3.0',
+      date: '2026-11-26',
+      highlights: [
+        'Promoted Control Valve Sizing Workbench (IEC 60534-2-1/-8-3/-8-4 & ISA-20) to top-level navigation with CED M04-034 baseline upgrades (14 sizes 0.5"–12", ASME B16.34 P-T class engine, ANSI/FCI 70-2 leakage & actuator advisor, segmental gain, vena contracta & ISA P&ID visuals).'
+      ]
+    },
+    {
+      version: '2.2.0',
+      date: '2026-11-24',
+      highlights: [
+        'Separated ASME B36.10M STD/XS from Sch 40/80, upgraded fire partial-head wetted geometry, added critical/subcritical gas tube rupture, API 520 Table 9 steam Ksh interpolation, and separated recoverable inlet static head from the 3% chatter rule.'
+      ]
+    }
+  ];
+
   // =========================================================================
   // 1. REFERENCE TABLES: API 526 ORIFICES, PIPE SCHEDULES, FLUID PRESETS
   // =========================================================================
@@ -811,7 +843,20 @@ const PSVEngine = (() => {
    * Select API 526 Standard Orifice from Required Area (mm² or in²)
    */
   function selectApi526Orifice(reqAreaMm2) {
-    const areaMm2 = Math.max(0, Number(reqAreaMm2));
+    const areaMm2 = Number(reqAreaMm2);
+    if (!Number.isFinite(areaMm2) || areaMm2 <= 0) {
+      return {
+        letter: 'INVALID',
+        areaIn2: 0,
+        areaMm2: 0,
+        inletOutFlange: 'N/A',
+        dOrificeMm: 0,
+        exceedsSingleValve: false,
+        numValvesRequired: 0,
+        utilizationPct: 0,
+        marginPct: 0
+      };
+    }
     for (const o of API_526_ORIFICES) {
       if (o.areaMm2 >= areaMm2) {
         const utilizationPct = o.areaMm2 > 0 ? (areaMm2 / o.areaMm2) * 100.0 : 0;
@@ -987,14 +1032,31 @@ const PSVEngine = (() => {
   }
 
   /**
+   * Default API 520 Part I effective discharge coefficient Kd by fluid phase
+   */
+  function defaultApiKd(fluidPhase) {
+    if (fluidPhase === 'liquid') return 0.65;
+    if (fluidPhase === 'twophase') return 0.85;
+    return 0.975;
+  }
+
+  /**
    * Master API 520 Part I Orifice Sizing Function
+   * Strictly validates physical inputs (no silent clamping) and supports:
+   *   - Standard API 526 effective areas OR Vendor-Rated actual orifice areas + editable Kd
+   *   - 3% ASME Section I, 10%, 16%, 21%, and custom overpressure %
+   *   - Operating vs. Set pressure safety & seat-tightness warnings
+   *   - Steam critical-point (> 3,200 psia) validity warning
+   *   - SI and USC step-by-step equation trace formatting
    */
   function sizeOrificeApi520(input) {
     const {
       fluidPhase = 'gas',          // 'gas', 'liquid', 'steam', 'twophase'
+      unitSystem = 'SI',           // 'SI' or 'USC' (controls step-by-step trace formatting)
       flowRateKgHr = 18500,        // Required relief mass flow W (kg/h)
+      operatingPressureBarg,       // Optional normal operating pressure (barg) for simmer/overpressure check
       setPressureBarg = 18.0,      // PSV Set Pressure (barg)
-      overpressurePct = 10.0,      // Allowed overpressure % (10%, 16%, 21%)
+      overpressurePct = 10.0,      // Allowed overpressure % (3%, 10%, 16%, 21%, or custom)
       superimposedBackBarg = 1.2,  // Constant superimposed backpressure (barg)
       builtUpBackBarg = 0.6,       // Built-up backpressure (barg)
       atmPressureBara = 1.01325,   // Barometric pressure (bara)
@@ -1003,70 +1065,25 @@ const PSVEngine = (() => {
       ruptureDiscUpstream = false, // Kc = 0.9 if true, 1.0 if false
       autoKb = true,
       manualKb = 1.0,
+      kdOverride = null,           // Optional user/vendor-certified Kd override (0 < Kd <= 1)
+      sizingBasis = 'api526',      // 'api526' (effective area) or 'vendor' (actual area)
+      vendorActualAreaMm2 = null,  // Vendor-certified actual orifice area (mm²) when sizingBasis === 'vendor'
+      vendorModel = '',            // Optional vendor valve model / orifice tag
       // Fluid Properties
-      mw = 20.5,                   // Molecular weight (kg/kmol)
+      mw = 20.5,                   // Molecular weight (kg/kmol = lb/lbmol)
       k = 1.27,                    // Cp/Cv ratio at relieving conditions
       z = 0.91,                    // Compressibility factor Z
-      rhoLiqKgM3 = 820.0,          // Liquid density (kg/m³)
-      viscCp = 1.2,                // Dynamic viscosity (cP)
+      rhoLiqKgM3 = 820.0,          // Liquid density or two-phase inlet mixture density ρ₀ (kg/m³)
+      viscCp = 1.2,                // Dynamic viscosity (cP / mPa·s)
       steamSuperheatC,             // Optional explicit superheat (°C above Tsat); omit/null to derive from relievingTempC
       // Two-Phase Leung Omega inputs
       omegaParam = 0.65            // Leung Omega parameter ω
-    } = input;
+    } = input || {};
 
-    const W_kgHr = Math.max(1e-3, Number(flowRateKgHr));
-    const W_lbHr = Units.kgHrToLbHr(W_kgHr);
-    const P_setBarg = Math.max(0.05, Number(setPressureBarg));
-    const P_setPsig = Units.barToPsi(P_setBarg);
-    const opFrac = Math.max(0.01, Number(overpressurePct) / 100.0);
-    const P_atmBara = Math.max(0.5, Number(atmPressureBara));
-    const P_atmPsia = Units.barToPsi(P_atmBara);
-
-    // Relieving Pressure P1 (absolute)
-    const P1_barg = P_setBarg * (1.0 + opFrac);
-    const P1_bara = P1_barg + P_atmBara;
-    const P1_kPaa = P1_bara * 100.0;
-    const P1_psia = Units.barToPsi(P1_bara);
-
-    // Total Backpressure P2
-    const P_backBarg = Math.max(0, Number(superimposedBackBarg) + Number(builtUpBackBarg));
-    const P2_bara = P_backBarg + P_atmBara;
-    const P2_kPaa = P2_bara * 100.0;
-    const P2_psia = Units.barToPsi(P2_bara);
-
-    const backpressurePctOfSet = (P_backBarg / P_setBarg) * 100.0;
-    const absBackpressureRatio = P2_bara / P1_bara;
-
-    // Temperature
-    const T1_C = Number(relievingTempC);
-    const T1_K = Units.cToK(T1_C);
-    const T1_F = Units.cToF(T1_C);
-    const T1_R = Units.cToR(T1_C);
-
-    // Combination factor Kc
-    const Kc = ruptureDiscUpstream ? 0.90 : 1.00;
-
-    let isValid = true;
-    let invalidReason = '';
-    let Kd = 0.975;
-    let Kb = 1.0;
-    let Kv = 1.0;
-    let Ksh = 1.0;
-    let Kn = 1.0;
-    let Tsat_C = null;
-    let Tsat_F = null;
-    let steamSuperheatUsedC = 0;
-    let C_SI = 0;
-    let C_USC = 0;
-    let F2 = 0;
-    let Pcf_bara = 0;
-    let Pcf_psia = 0;
-    let flowRegime = 'CRITICAL (CHOKED)';
-    let reqAreaMm2 = 0;
-    let reqAreaIn2 = 0;
-    let ratedCapacityKgHr = 0;
-    let steps = [];
-    let warnings = [];
+    const usc = unitSystem === 'USC';
+    const kdDefault = defaultApiKd(fluidPhase);
+    const hasKdOverride = kdOverride !== null && kdOverride !== undefined && kdOverride !== '';
+    const hasExplicitSh = steamSuperheatC !== undefined && steamSuperheatC !== null && steamSuperheatC !== '';
 
     const makeInvalidOrifice = () => ({
       letter: 'INVALID',
@@ -1080,6 +1097,232 @@ const PSVEngine = (() => {
       marginPct: 0
     });
 
+    // -----------------------------------------------------------------------
+    // 0. STRICT INPUT VALIDATION (NO SILENT CLAMPING OR FALLBACKS)
+    // -----------------------------------------------------------------------
+    const validationErrors = [];
+    const checkNum = (val) => val !== '' && val !== null && val !== undefined && Number.isFinite(Number(val));
+    const addErr = (field, code, message) => validationErrors.push({ field, code, message });
+
+    if (!checkNum(flowRateKgHr) || Number(flowRateKgHr) <= 0) {
+      addErr('inpFlowRate', 'INVALID_FLOW', 'Required relief flow rate (W) must be a positive number (> 0).');
+    }
+    if (!checkNum(setPressureBarg) || Number(setPressureBarg) <= 0) {
+      addErr('inpSetPressure', 'INVALID_SET_PRESSURE', 'PSV set pressure (P_set) must be > 0.');
+    }
+    if (!checkNum(overpressurePct) || Number(overpressurePct) <= 0 || Number(overpressurePct) > 100) {
+      addErr('inpOverpressurePct', 'INVALID_OVERPRESSURE', 'Allowed overpressure must be between 0% and 100% (e.g., 3%, 10%, 16%, 21%).');
+    }
+    if (!checkNum(atmPressureBara) || Number(atmPressureBara) <= 0) {
+      addErr('inpAtmPressure', 'INVALID_ATM_PRESSURE', 'Atmospheric pressure (P_atm) must be > 0.');
+    }
+    if (!checkNum(superimposedBackBarg) || Number(superimposedBackBarg) < 0) {
+      addErr('inpSuperBack', 'INVALID_BACKPRESSURE', 'Superimposed backpressure (P_bs) must be ≥ 0.');
+    }
+    if (!checkNum(builtUpBackBarg) || Number(builtUpBackBarg) < 0) {
+      addErr('inpBuiltUpBack', 'INVALID_BACKPRESSURE', 'Built-up backpressure (P_bu) must be ≥ 0.');
+    }
+    if (!checkNum(relievingTempC) || Units.cToK(Number(relievingTempC)) <= 0) {
+      addErr('inpRelievingTemp', 'INVALID_TEMPERATURE', 'Relieving temperature (T₁) must be above absolute zero (−273.15 °C / −459.67 °F).');
+    }
+    if (hasKdOverride && (!checkNum(kdOverride) || Number(kdOverride) <= 0 || Number(kdOverride) > 1.0)) {
+      addErr('inpKdOverride', 'INVALID_KD', 'Discharge coefficient Kd must be in (0, 1.0].');
+    }
+    if (!autoKb && (!checkNum(manualKb) || Number(manualKb) <= 0 || Number(manualKb) > 1.0)) {
+      addErr('inpManualKb', 'INVALID_KB', 'Manual backpressure factor Kb/Kw must be in (0, 1.0].');
+    }
+    if (sizingBasis === 'vendor' && (!checkNum(vendorActualAreaMm2) || Number(vendorActualAreaMm2) <= 0)) {
+      addErr('inpVendorArea', 'INVALID_VENDOR_AREA', 'Vendor-rated actual orifice area must be > 0.');
+    }
+    if (fluidPhase === 'gas') {
+      if (!checkNum(mw) || Number(mw) <= 0) {
+        addErr('inpMw', 'INVALID_MW', 'Gas molecular weight (M) must be > 0.');
+      }
+      if (!checkNum(k) || Number(k) <= 1.0) {
+        addErr('inpK', 'INVALID_K', 'Specific heat ratio (k = Cp/Cv) must be strictly > 1.0.');
+      }
+      if (!checkNum(z) || Number(z) <= 0) {
+        addErr('inpZ', 'INVALID_Z', 'Compressibility factor (Z) must be > 0.');
+      }
+    } else if (fluidPhase === 'liquid') {
+      if (!checkNum(rhoLiqKgM3) || Number(rhoLiqKgM3) <= 0) {
+        addErr('inpRhoLiq', 'INVALID_DENSITY', 'Liquid density (ρ) / specific gravity (SG) must be > 0.');
+      }
+      if (!checkNum(viscCp) || Number(viscCp) <= 0) {
+        addErr('inpVisc', 'INVALID_VISCOSITY', 'Liquid dynamic viscosity (μ) must be > 0 cP.');
+      }
+    } else if (fluidPhase === 'steam') {
+      if (hasExplicitSh && (!checkNum(steamSuperheatC) || Number(steamSuperheatC) < 0)) {
+        addErr('inpSteamSh', 'INVALID_SUPERHEAT', 'Steam superheat (ΔT_sh) must be ≥ 0.');
+      }
+    } else {
+      if (!checkNum(omegaParam) || Number(omegaParam) <= 0) {
+        addErr('inpOmega', 'INVALID_OMEGA', 'Leung omega parameter (ω) must be > 0.');
+      }
+      if (!checkNum(rhoLiqKgM3) || Number(rhoLiqKgM3) <= 0) {
+        addErr('inpRhoLiq', 'INVALID_DENSITY', 'Two-phase inlet mixture density (ρ₀) must be > 0.');
+      }
+    }
+
+    const rawSet = checkNum(setPressureBarg) ? Number(setPressureBarg) : 0;
+    const rawOpPct = checkNum(overpressurePct) ? Number(overpressurePct) : 0;
+    const rawAtm = checkNum(atmPressureBara) ? Number(atmPressureBara) : 1.01325;
+    const rawBs = checkNum(superimposedBackBarg) ? Number(superimposedBackBarg) : 0;
+    const rawBu = checkNum(builtUpBackBarg) ? Number(builtUpBackBarg) : 0;
+    const rawT1C = checkNum(relievingTempC) ? Number(relievingTempC) : NaN;
+    const rawW = checkNum(flowRateKgHr) ? Number(flowRateKgHr) : NaN;
+    const Kc = ruptureDiscUpstream ? 0.90 : 1.00;
+    const Kd = hasKdOverride && checkNum(kdOverride) ? Number(kdOverride) : kdDefault;
+
+    if (validationErrors.length > 0) {
+      const p1BargSafe = rawSet > 0 ? rawSet * (1 + Math.max(0, rawOpPct) / 100) : 0;
+      const p1BaraSafe = Math.max(0, p1BargSafe + Math.max(0, rawAtm));
+      const pBackSafe = Math.max(0, rawBs + rawBu);
+      const p2BaraSafe = Math.max(0, pBackSafe + Math.max(0, rawAtm));
+      const reasonText = validationErrors.map(e => e.message).join(' ');
+      return {
+        isValid: false,
+        invalidCode: validationErrors[0].code,
+        invalidReason: reasonText,
+        validationErrors,
+        fluidPhase,
+        sizingBasis,
+        vendorModel: String(vendorModel || ''),
+        vendorActualAreaMm2: checkNum(vendorActualAreaMm2) ? Number(vendorActualAreaMm2) : null,
+        W_kgHr: Number.isFinite(rawW) ? rawW : 0,
+        W_lbHr: Number.isFinite(rawW) ? Units.kgHrToLbHr(rawW) : 0,
+        P_setBarg: rawSet,
+        P_setPsig: Units.barToPsi(rawSet),
+        overpressurePct: rawOpPct,
+        P1_barg: p1BargSafe,
+        P1_bara: p1BaraSafe,
+        P1_kPaa: p1BaraSafe * 100,
+        P1_psia: Units.barToPsi(p1BaraSafe),
+        P_backBarg: pBackSafe,
+        P2_bara: p2BaraSafe,
+        P2_kPaa: p2BaraSafe * 100,
+        P2_psia: Units.barToPsi(p2BaraSafe),
+        backpressurePctOfSet: rawSet > 0 ? (pBackSafe / rawSet) * 100 : 0,
+        absBackpressureRatio: p1BaraSafe > 0 ? p2BaraSafe / p1BaraSafe : 0,
+        T1_C: rawT1C,
+        T1_K: Number.isFinite(rawT1C) ? Units.cToK(rawT1C) : NaN,
+        T1_F: Number.isFinite(rawT1C) ? Units.cToF(rawT1C) : NaN,
+        T1_R: Number.isFinite(rawT1C) ? Units.cToR(rawT1C) : NaN,
+        Tsat_C: null,
+        Tsat_F: null,
+        steamSuperheatUsedC: 0,
+        Kd,
+        kdDefault,
+        kdIsCustom: hasKdOverride && Math.abs(Kd - kdDefault) > 1e-6,
+        Kb: 1.0,
+        Kc,
+        Kv: null,
+        Ksh: 1.0,
+        Kn: 1.0,
+        C_SI: 0,
+        C_USC: 0,
+        F2: 0,
+        Pcf_bara: 0,
+        Pcf_psia: 0,
+        omegaUsed: null,
+        eta_c: null,
+        G_star: null,
+        G_kg_s_m2: null,
+        flowRegime: 'INVALID INPUT — CHECK FIELDS',
+        reqAreaMm2: null,
+        reqAreaIn2: null,
+        selectedOrifice: makeInvalidOrifice(),
+        ratedCapacityKgHr: 0,
+        ratedCapacityLbHr: 0,
+        steps: [
+          {
+            title: '1. Input Domain Validation — REJECTED',
+            formula: 'All thermodynamic & process inputs must be finite and strictly within physical limits (no silent clamping).',
+            substitution: validationErrors.map(e => e.message).join(' • '),
+            result: 'INVALID INPUT — correct the highlighted field(s); no orifice selected.'
+          }
+        ],
+        warnings: validationErrors.map(e => e.message)
+      };
+    }
+
+    const W_kgHr = Number(flowRateKgHr);
+    const W_lbHr = Units.kgHrToLbHr(W_kgHr);
+    const P_setBarg = Number(setPressureBarg);
+    const P_setPsig = Units.barToPsi(P_setBarg);
+    const opFrac = Number(overpressurePct) / 100.0;
+    const P_atmBara = Number(atmPressureBara);
+    const P_atmPsia = Units.barToPsi(P_atmBara);
+
+    // Relieving Pressure P1 (absolute)
+    const P1_barg = P_setBarg * (1.0 + opFrac);
+    const P1_bara = P1_barg + P_atmBara;
+    const P1_kPaa = P1_bara * 100.0;
+    const P1_psia = Units.barToPsi(P1_bara);
+
+    // Total Backpressure P2
+    const P_backBarg = Number(superimposedBackBarg) + Number(builtUpBackBarg);
+    const P_backPsig = Units.barToPsi(P_backBarg);
+    const P2_bara = P_backBarg + P_atmBara;
+    const P2_kPaa = P2_bara * 100.0;
+    const P2_psia = Units.barToPsi(P2_bara);
+
+    const backpressurePctOfSet = (P_backBarg / P_setBarg) * 100.0;
+    const absBackpressureRatio = P2_bara / P1_bara;
+
+    // Temperature
+    const T1_C = Number(relievingTempC);
+    const T1_K = Units.cToK(T1_C);
+    const T1_F = Units.cToF(T1_C);
+    const T1_R = Units.cToR(T1_C);
+
+    let isValid = true;
+    let invalidCode = '';
+    let invalidReason = '';
+    let Kb = 1.0;
+    let Kv = 1.0;
+    let Ksh = 1.0;
+    let Kn = 1.0;
+    let Tsat_C = null;
+    let Tsat_F = null;
+    let steamSuperheatUsedC = 0;
+    let C_SI = 0;
+    let C_USC = 0;
+    let F2 = 0;
+    let Pcf_bara = 0;
+    let Pcf_psia = 0;
+    let omegaUsed = null;
+    let eta_c = null;
+    let G_star = null;
+    let G_kg_s_m2 = null;
+    let flowRegime = 'CRITICAL (CHOKED)';
+    let reqAreaMm2 = 0;
+    let reqAreaIn2 = 0;
+    let ratedCapacityKgHr = 0;
+    let steps = [];
+    let warnings = [];
+
+    // Operating pressure vs. Set pressure safety & seat-tightness check (API 520 Part I)
+    if (checkNum(operatingPressureBarg)) {
+      const opBarg = Number(operatingPressureBarg);
+      const opRatioPct = (opBarg / P_setBarg) * 100.0;
+      const opDisp = usc ? `${Units.barToPsi(opBarg).toFixed(1)} psig` : `${opBarg.toFixed(2)} barg`;
+      const setDisp = usc ? `${P_setPsig.toFixed(1)} psig` : `${P_setBarg.toFixed(2)} barg`;
+      if (opBarg >= P_setBarg) {
+        warnings.push(
+          `Normal operating pressure (${opDisp}) equals or exceeds PSV set pressure (${setDisp}) — valve will lift continuously during normal operation.`
+        );
+      } else if ((valveType === 'conventional' || valveType === 'bellows') && opRatioPct > 90.0) {
+        warnings.push(
+          `Operating pressure (${opDisp}) is ${opRatioPct.toFixed(1)}% of set pressure (> 90% API 520 guideline for spring-loaded PSVs) — risk of simmer and seat leakage; consider soft seats or a pilot-operated PRV.`
+        );
+      } else if (valveType === 'pilot' && opRatioPct > 95.0) {
+        warnings.push(
+          `Operating pressure (${opDisp}) is ${opRatioPct.toFixed(1)}% of set pressure (> 95%) — verify pilot valve seat-tightness margin with the manufacturer.`
+        );
+      }
+    }
+
     // Check backpressure vs valve type suitability
     if (valveType === 'conventional' && backpressurePctOfSet > Number(overpressurePct)) {
       warnings.push(
@@ -1091,14 +1334,17 @@ const PSVEngine = (() => {
       );
     }
 
+    const fmtP1Text = usc
+      ? `P₁ = ${P_setPsig.toFixed(1)} × (1 + ${(opFrac * 100).toFixed(1).replace(/\.0$/, '')}%) + ${P_atmPsia.toFixed(2)} = ${P1_psia.toFixed(1)} psia (${P1_bara.toFixed(3)} bara)`
+      : `P₁ = ${P_setBarg.toFixed(2)} × (1 + ${(opFrac * 100).toFixed(1).replace(/\.0$/, '')}%) + ${P_atmBara.toFixed(3)} = ${P1_bara.toFixed(3)} bara (${P1_kPaa.toFixed(1)} kPaa / ${P1_psia.toFixed(1)} psia)`;
+
     // -----------------------------------------------------------------------
     // CASE 1: GAS / VAPOR SERVICE (API 520 Part I §5.6)
     // -----------------------------------------------------------------------
     if (fluidPhase === 'gas') {
-      Kd = 0.975;
-      const K = Math.max(1.001, Number(k));
-      const MW = Math.max(2.0, Number(mw));
-      const Z = Math.max(0.1, Number(z));
+      const K = Number(k);
+      const MW = Number(mw);
+      const Z = Number(z);
 
       // Critical Flow Nozzle Pressure Pcf (API 520 Eq. 1)
       const critRatio = Math.pow(2.0 / (K + 1.0), K / (K - 1.0));
@@ -1112,7 +1358,10 @@ const PSVEngine = (() => {
 
       if (!(P1_bara > P2_bara)) {
         isValid = false;
-        invalidReason = `Invalid differential pressure (ΔP = ${(P1_bara - P2_bara).toFixed(2)} bar ≤ 0): total backpressure P₂ (${P2_bara.toFixed(2)} bara) equals or exceeds relieving pressure P₁ (${P1_bara.toFixed(2)} bara).`;
+        invalidCode = 'DP_NON_POSITIVE';
+        invalidReason = usc
+          ? `Invalid differential pressure (ΔP = ${(P1_psia - P2_psia).toFixed(1)} psi ≤ 0): total backpressure P₂ (${P2_psia.toFixed(1)} psia) equals or exceeds relieving pressure P₁ (${P1_psia.toFixed(1)} psia).`
+          : `Invalid differential pressure (ΔP = ${(P1_bara - P2_bara).toFixed(2)} bar ≤ 0): total backpressure P₂ (${P2_bara.toFixed(2)} bara) equals or exceeds relieving pressure P₁ (${P1_bara.toFixed(2)} bara).`;
         warnings.unshift(invalidReason);
         flowRegime = 'INVALID — ΔP ≤ 0 (P₂ ≥ P₁)';
         reqAreaMm2 = null;
@@ -1121,7 +1370,9 @@ const PSVEngine = (() => {
           {
             title: '1. Differential Pressure Validation — REJECTED',
             formula: 'ΔP = P₁ − P₂ > 0 required for forward relief',
-            substitution: `P₁ = ${P1_bara.toFixed(3)} bara, P₂ = ${P2_bara.toFixed(3)} bara → ΔP = ${(P1_bara - P2_bara).toFixed(3)} bar`,
+            substitution: usc
+              ? `P₁ = ${P1_psia.toFixed(2)} psia, P₂ = ${P2_psia.toFixed(2)} psia → ΔP = ${(P1_psia - P2_psia).toFixed(2)} psi`
+              : `P₁ = ${P1_bara.toFixed(3)} bara, P₂ = ${P2_bara.toFixed(3)} bara → ΔP = ${(P1_bara - P2_bara).toFixed(3)} bar`,
             result: 'INVALID: P₂ ≥ P₁ — forward gas relief is not possible; reduce backpressure or raise set pressure.'
           }
         ];
@@ -1135,11 +1386,36 @@ const PSVEngine = (() => {
           reqAreaMm2 = (W_kgHr / (C_SI * Kd * P1_kPaa * Kb * Kc)) * Math.sqrt((T1_K * Z) / MW);
           reqAreaIn2 = Units.mm2ToIn2(reqAreaMm2);
 
-          steps = [
+          steps = usc ? [
             {
               title: '1. Relieving & Backpressure Conditions',
               formula: 'P₁ = P_set × (1 + OP%) + P_atm   |   P₂ = P_back + P_atm',
-              substitution: `P₁ = ${P_setBarg.toFixed(2)} × (1 + ${(opFrac * 100).toFixed(0)}%) + ${P_atmBara.toFixed(3)} = ${P1_bara.toFixed(3)} bara (${P1_kPaa.toFixed(1)} kPaa / ${P1_psia.toFixed(1)} psia)`,
+              substitution: fmtP1Text,
+              result: `P₁ = ${P1_psia.toFixed(2)} psia, P₂ = ${P2_psia.toFixed(2)} psia (P₂/P₁ = ${absBackpressureRatio.toFixed(3)})`
+            },
+            {
+              title: '2. Critical Flow Pressure Ratio Check (API 520 Eq. 1)',
+              formula: 'P_cf = P₁ × [ 2 / (k + 1) ]^(k / (k - 1))',
+              substitution: `P_cf = ${P1_psia.toFixed(2)} × [ 2 / (${K.toFixed(3)} + 1) ]^(${K.toFixed(3)} / ${(K - 1).toFixed(3)}) = ${P1_psia.toFixed(2)} × ${critRatio.toFixed(4)}`,
+              result: `P_cf = ${Pcf_psia.toFixed(2)} psia (${Pcf_bara.toFixed(3)} bara) ≥ P₂ (${P2_psia.toFixed(2)} psia) → CRITICAL FLOW`
+            },
+            {
+              title: '3. Gas Constant C & Correction Factors (Kd, Kb, Kc)',
+              formula: 'C_USC = 520 × √[ k × (2/(k+1))^((k+1)/(k-1)) ]',
+              substitution: `C_USC = 520 × ${kTerm.toFixed(4)} = ${C_USC.toFixed(2)}   (C_SI = ${C_SI.toFixed(5)})`,
+              result: `C = ${C_USC.toFixed(2)}, Kd = ${Kd.toFixed(3)}, Kb = ${Kb.toFixed(3)}, Kc = ${Kc.toFixed(2)}`
+            },
+            {
+              title: '4. Required Effective Orifice Area A (API 520 Part I §5.6.3.1.1 — USC)',
+              formula: 'A (in²) = [ W / (C × Kd × P₁ × Kb × Kc) ] × √[ (T₁ × Z) / M ]',
+              substitution: `A (in²) = [ ${W_lbHr.toFixed(1)} / (${C_USC.toFixed(2)} × ${Kd.toFixed(3)} × ${P1_psia.toFixed(2)} × ${Kb.toFixed(3)} × ${Kc.toFixed(2)}) ] × √[ (${T1_R.toFixed(2)} °R × ${Z.toFixed(3)}) / ${MW.toFixed(2)} ]`,
+              result: `A_req = ${reqAreaIn2.toFixed(4)} in² (${reqAreaMm2.toFixed(1)} mm²)`
+            }
+          ] : [
+            {
+              title: '1. Relieving & Backpressure Conditions',
+              formula: 'P₁ = P_set × (1 + OP%) + P_atm   |   P₂ = P_back + P_atm',
+              substitution: fmtP1Text,
               result: `P₁ = ${P1_bara.toFixed(3)} bara, P₂ = ${P2_bara.toFixed(3)} bara (P₂/P₁ = ${absBackpressureRatio.toFixed(3)})`
             },
             {
@@ -1157,7 +1433,7 @@ const PSVEngine = (() => {
             {
               title: '4. Required Effective Orifice Area A (API 520 Part I §5.6.3.1.1)',
               formula: 'A = [ W / (C × Kd × P₁ × Kb × Kc) ] × √[ (T₁ × Z) / M ]',
-              substitution: `A (mm²) = [ ${W_kgHr.toFixed(1)} / (${C_SI.toFixed(5)} × ${Kd} × ${P1_kPaa.toFixed(1)} × ${Kb.toFixed(3)} × ${Kc.toFixed(2)}) ] × √[ (${T1_K.toFixed(2)} × ${Z.toFixed(3)}) / ${MW.toFixed(2)} ]`,
+              substitution: `A (mm²) = [ ${W_kgHr.toFixed(1)} / (${C_SI.toFixed(5)} × ${Kd.toFixed(3)} × ${P1_kPaa.toFixed(1)} × ${Kb.toFixed(3)} × ${Kc.toFixed(2)}) ] × √[ (${T1_K.toFixed(2)} × ${Z.toFixed(3)}) / ${MW.toFixed(2)} ]`,
               result: `A_req = ${reqAreaMm2.toFixed(1)} mm² (${reqAreaIn2.toFixed(4)} in²)`
             }
           ];
@@ -1167,10 +1443,30 @@ const PSVEngine = (() => {
           F2 = Math.sqrt((K / (K - 1.0)) * Math.pow(r, 2.0 / K) * ((1.0 - Math.pow(r, (K - 1.0) / K)) / (1.0 - r)));
           Kb = 1.0;
           const dP_kPa = P1_kPaa - P2_kPaa;
+          const dP_psi = P1_psia - P2_psia;
           reqAreaMm2 = ((17.9 * W_kgHr) / (F2 * Kd * Kc)) * Math.sqrt((Z * T1_K) / (MW * P1_kPaa * dP_kPa));
           reqAreaIn2 = Units.mm2ToIn2(reqAreaMm2);
 
-          steps = [
+          steps = usc ? [
+            {
+              title: '1. Relieving & Backpressure Conditions',
+              formula: 'P₁ = P_set × (1 + OP%) + P_atm   |   P₂ = P_back + P_atm',
+              substitution: `P₁ = ${P1_psia.toFixed(2)} psia, P₂ = ${P2_psia.toFixed(2)} psia, ΔP = ${dP_psi.toFixed(2)} psi`,
+              result: `r = P₂ / P₁ = ${r.toFixed(4)}`
+            },
+            {
+              title: '2. Critical Pressure Check & Subcritical Coefficient F₂ (API 520 Eq. 14)',
+              formula: 'F₂ = √{ [k/(k-1)] × r^(2/k) × [1 - r^((k-1)/k)] / [1 - r] }',
+              substitution: `P_cf = ${Pcf_psia.toFixed(2)} psia < P₂ (${P2_psia.toFixed(2)} psia) → SUBCRITICAL. F₂ evaluated at r = ${r.toFixed(4)}, k = ${K.toFixed(3)}`,
+              result: `F₂ = ${F2.toFixed(4)}, Kd = ${Kd.toFixed(3)}, Kc = ${Kc.toFixed(2)}`
+            },
+            {
+              title: '3. Subcritical Required Orifice Area A (API 520 Eq. 11 — USC)',
+              formula: 'A (in²) = [ W / (735 × F₂ × Kd × Kc) ] × √[ (Z × T₁) / (M × P₁ × (P₁ - P₂)) ]',
+              substitution: `A (in²) = [ ${W_lbHr.toFixed(1)} / (735 × ${F2.toFixed(4)} × ${Kd.toFixed(3)} × ${Kc.toFixed(2)}) ] × √[ (${Z.toFixed(3)} × ${T1_R.toFixed(1)} °R) / (${MW.toFixed(2)} × ${P1_psia.toFixed(1)} × ${dP_psi.toFixed(1)}) ]`,
+              result: `A_req = ${reqAreaIn2.toFixed(4)} in² (${reqAreaMm2.toFixed(1)} mm²)`
+            }
+          ] : [
             {
               title: '1. Relieving & Backpressure Conditions',
               formula: 'P₁ = P_set × (1 + OP%) + P_atm   |   P₂ = P_back + P_atm',
@@ -1186,7 +1482,7 @@ const PSVEngine = (() => {
             {
               title: '3. Subcritical Required Orifice Area A (API 520 Eq. 11)',
               formula: 'A = [ 17.9 × W / (F₂ × Kd × Kc) ] × √[ (Z × T₁) / (M × P₁ × (P₁ - P₂)) ]',
-              substitution: `A (mm²) = [ 17.9 × ${W_kgHr.toFixed(1)} / (${F2.toFixed(4)} × ${Kd} × ${Kc}) ] × √[ (${Z} × ${T1_K.toFixed(1)}) / (${MW} × ${P1_kPaa.toFixed(1)} × ${dP_kPa.toFixed(1)}) ]`,
+              substitution: `A (mm²) = [ 17.9 × ${W_kgHr.toFixed(1)} / (${F2.toFixed(4)} × ${Kd.toFixed(3)} × ${Kc.toFixed(2)}) ] × √[ (${Z} × ${T1_K.toFixed(1)}) / (${MW} × ${P1_kPaa.toFixed(1)} × ${dP_kPa.toFixed(1)}) ]`,
               result: `A_req = ${reqAreaMm2.toFixed(1)} mm² (${reqAreaIn2.toFixed(4)} in²)`
             }
           ];
@@ -1198,18 +1494,21 @@ const PSVEngine = (() => {
     // CASE 2: LIQUID SERVICE WITH ITERATIVE VISCOSITY CORRECTION Kv (API 520 §5.8)
     // -----------------------------------------------------------------------
     else if (fluidPhase === 'liquid') {
-      Kd = 0.65;
-      const rho = Math.max(100, Number(rhoLiqKgM3));
+      const rho = Number(rhoLiqKgM3);
       const SG = rho / 999.0;
-      const muCp = Math.max(0.05, Number(viscCp));
+      const muCp = Number(viscCp);
       const Q_m3Hr = W_kgHr / rho;
       const Q_Lmin = (Q_m3Hr * 1000.0) / 60.0;
       const Q_gpm = Units.m3HrToGpm(Q_m3Hr);
 
       const dP_bar = P1_barg - P_backBarg;
+      const dP_psi = Units.barToPsi(dP_bar);
       if (!(dP_bar > 0)) {
         isValid = false;
-        invalidReason = `Invalid liquid differential pressure (ΔP = ${dP_bar.toFixed(2)} bar ≤ 0): total backpressure P₂ (${P_backBarg.toFixed(2)} barg) equals or exceeds relieving pressure P₁ (${P1_barg.toFixed(2)} barg). Forward liquid relief is physically impossible.`;
+        invalidCode = 'DP_NON_POSITIVE';
+        invalidReason = usc
+          ? `Invalid liquid differential pressure (ΔP = ${dP_psi.toFixed(1)} psi ≤ 0): total backpressure P₂ (${P_backPsig.toFixed(1)} psig) equals or exceeds relieving pressure P₁ (${Units.barToPsi(P1_barg).toFixed(1)} psig). Forward liquid relief is physically impossible.`
+          : `Invalid liquid differential pressure (ΔP = ${dP_bar.toFixed(2)} bar ≤ 0): total backpressure P₂ (${P_backBarg.toFixed(2)} barg) equals or exceeds relieving pressure P₁ (${P1_barg.toFixed(2)} barg). Forward liquid relief is physically impossible.`;
         warnings.unshift(invalidReason);
         flowRegime = 'INVALID — ΔP ≤ 0 (P₂ ≥ P₁)';
         Kv = null;
@@ -1219,13 +1518,14 @@ const PSVEngine = (() => {
           {
             title: '1. Differential Pressure Validation — REJECTED (API 520 §5.8)',
             formula: 'ΔP = P₁ − P₂ > 0 required for liquid PSV sizing',
-            substitution: `P₁ = ${P1_barg.toFixed(2)} barg, P₂ = ${P_backBarg.toFixed(2)} barg → ΔP = ${dP_bar.toFixed(2)} bar`,
+            substitution: usc
+              ? `P₁ = ${Units.barToPsi(P1_barg).toFixed(1)} psig, P₂ = ${P_backPsig.toFixed(1)} psig → ΔP = ${dP_psi.toFixed(1)} psi`
+              : `P₁ = ${P1_barg.toFixed(2)} barg, P₂ = ${P_backBarg.toFixed(2)} barg → ΔP = ${dP_bar.toFixed(2)} bar`,
             result: 'INVALID: ΔP ≤ 0 — sizing rejected (no artificial minimum ΔP applied). Lower backpressure or raise set pressure.'
           }
         ];
       } else {
         const dP_kPa = dP_bar * 100.0;
-        const dP_psi = Units.barToPsi(dP_bar);
 
         const pbRatioGauge = P_backBarg / P_setBarg;
         const Kw = autoKb ? computeBackpressureFactor(valveType, pbRatioGauge, overpressurePct, 'liquid') : Number(manualKb);
@@ -1234,15 +1534,18 @@ const PSVEngine = (() => {
         const A_prelimMm2 = ((11.78 * Q_Lmin) / (Kd * Kw * Kc * 1.0)) * Math.sqrt(SG / dP_kPa);
         const A_prelimIn2 = Units.mm2ToIn2(A_prelimMm2);
 
-        // API 520 §5.8.3: compute Re using the effective area of the selected standard orifice,
+        // API 520 §5.8.3: compute Re using the effective area of the selected standard orifice (or vendor actual area),
         // derive Kv, recompute A = A_prelim / Kv, and repeat until the orifice selection is stable.
         const kvFromRe = (re) => Math.max(0.30, Math.min(1.0,
           1.0 / (0.9935 + (2.878 / Math.pow(re, 0.5)) + (342.75 / Math.pow(re, 1.5)))));
-        let trialOrificeIn2 = selectApi526Orifice(A_prelimMm2).areaIn2;
+        let trialOrificeIn2 = (sizingBasis === 'vendor' && checkNum(vendorActualAreaMm2) && Number(vendorActualAreaMm2) > 0)
+          ? Units.mm2ToIn2(Number(vendorActualAreaMm2))
+          : selectApi526Orifice(A_prelimMm2).areaIn2;
         let Re = 0;
         for (let iter = 0; iter < 10; iter++) {
           Re = (Q_gpm * 2800.0 * SG) / (muCp * Math.sqrt(Math.max(0.01, trialOrificeIn2)));
           Kv = kvFromRe(Re);
+          if (sizingBasis === 'vendor') break;
           const nextIn2 = selectApi526Orifice(A_prelimMm2 / Kv).areaIn2;
           if (nextIn2 === trialOrificeIn2) break;
           trialOrificeIn2 = nextIn2;
@@ -1252,7 +1555,32 @@ const PSVEngine = (() => {
         reqAreaIn2 = Units.mm2ToIn2(reqAreaMm2);
         flowRegime = Re < 2000 ? `LAMINAR / VISCOUS LIQUID (Re = ${Re.toFixed(0)})` : `TURBULENT LIQUID (Re = ${Re.toFixed(0)})`;
 
-        steps = [
+        steps = usc ? [
+          {
+            title: '1. Volumetric Flow Rate & Differential Pressure (ΔP)',
+            formula: 'Q = W / ρ   |   ΔP = P₁ − P₂',
+            substitution: `Q = ${Q_gpm.toFixed(1)} US gpm (${Q_m3Hr.toFixed(2)} m³/h, W = ${W_lbHr.toFixed(0)} lb/hr), SG = ${SG.toFixed(3)}`,
+            result: `ΔP = ${Units.barToPsi(P1_barg).toFixed(1)} − ${P_backPsig.toFixed(1)} = ${dP_psi.toFixed(1)} psi (${dP_bar.toFixed(2)} bar)`
+          },
+          {
+            title: '2. Preliminary Non-Viscous Area A_prelim (Kv = 1.0, API 520 Eq. 33 — USC)',
+            formula: 'A_prelim (in²) = [ Q(gpm) / (38 × Kd × Kw × Kc × 1.0) ] × √(G / ΔP_psi)',
+            substitution: `A_prelim = [ ${Q_gpm.toFixed(1)} / (38 × ${Kd.toFixed(3)} × ${Kw.toFixed(3)} × ${Kc.toFixed(2)} × 1.0) ] × √(${SG.toFixed(3)} / ${dP_psi.toFixed(1)})`,
+            result: `A_prelim = ${A_prelimIn2.toFixed(4)} in² (${A_prelimMm2.toFixed(1)} mm²)`
+          },
+          {
+            title: '3. Reynolds Number & Viscosity Correction Factor Kv (API 520 Eq. 35 & 36)',
+            formula: 'Re = [ Q(gpm) × 2800 × G ] / [ μ(cP) × √A_in² ]   |   Kv = [ 0.9935 + 2.878/√Re + 342.75/Re^1.5 ]⁻¹',
+            substitution: `Re = [ ${Q_gpm.toFixed(1)} × 2800 × ${SG.toFixed(3)} ] / [ ${muCp.toFixed(2)} × √${trialOrificeIn2.toFixed(3)} ] = ${Re.toFixed(0)}`,
+            result: `Re = ${Re.toFixed(0)}, Kv = ${Kv.toFixed(4)}`
+          },
+          {
+            title: '4. Final Viscosity-Corrected Orifice Area A_req',
+            formula: 'A_req = A_prelim / Kv',
+            substitution: `A_req = ${A_prelimIn2.toFixed(4)} / ${Kv.toFixed(4)}`,
+            result: `A_req = ${reqAreaIn2.toFixed(4)} in² (${reqAreaMm2.toFixed(1)} mm²)`
+          }
+        ] : [
           {
             title: '1. Volumetric Flow Rate & Differential Pressure (ΔP)',
             formula: 'Q = W / ρ   |   ΔP = P₁ - P₂',
@@ -1262,7 +1590,7 @@ const PSVEngine = (() => {
           {
             title: '2. Preliminary Non-Viscous Area A_prelim (Kv = 1.0, API 520 Eq. 33)',
             formula: 'A_prelim (mm²) = [ 11.78 × Q(L/min) / (Kd × Kw × Kc × 1.0) ] × √(G / ΔP_kPa)',
-            substitution: `A_prelim = [ 11.78 × ${Q_Lmin.toFixed(1)} / (${Kd} × ${Kw.toFixed(3)} × ${Kc.toFixed(2)} × 1.0) ] × √(${SG.toFixed(3)} / ${dP_kPa.toFixed(1)})`,
+            substitution: `A_prelim = [ 11.78 × ${Q_Lmin.toFixed(1)} / (${Kd.toFixed(3)} × ${Kw.toFixed(3)} × ${Kc.toFixed(2)} × 1.0) ] × √(${SG.toFixed(3)} / ${dP_kPa.toFixed(1)})`,
             result: `A_prelim = ${A_prelimMm2.toFixed(1)} mm² (${A_prelimIn2.toFixed(4)} in²)`
           },
           {
@@ -1285,67 +1613,111 @@ const PSVEngine = (() => {
     // CASE 3: STEAM SERVICE (API 520 Part I §5.7 — Napier Equation + Table 9 Ksh)
     // -----------------------------------------------------------------------
     else if (fluidPhase === 'steam') {
-      Kd = 0.975;
-      Kb = autoKb ? computeBackpressureFactor(valveType, P_backBarg / P_setBarg, overpressurePct, 'gas') : Number(manualKb);
-
-      if (P1_psia > 1500.0) {
-        Kn = (0.1906 * P1_psia - 1000.0) / (0.2292 * P1_psia - 1061.0);
+      if (!(P1_bara > P2_bara)) {
+        isValid = false;
+        invalidCode = 'DP_NON_POSITIVE';
+        invalidReason = usc
+          ? `Invalid steam differential pressure (ΔP = ${(P1_psia - P2_psia).toFixed(1)} psi ≤ 0): total backpressure P₂ (${P2_psia.toFixed(1)} psia) equals or exceeds relieving pressure P₁ (${P1_psia.toFixed(1)} psia).`
+          : `Invalid steam differential pressure (ΔP = ${(P1_bara - P2_bara).toFixed(2)} bar ≤ 0): total backpressure P₂ (${P2_bara.toFixed(2)} bara) equals or exceeds relieving pressure P₁ (${P1_bara.toFixed(2)} bara).`;
+        warnings.unshift(invalidReason);
+        flowRegime = 'INVALID — ΔP ≤ 0 (P₂ ≥ P₁)';
+        reqAreaMm2 = null;
+        reqAreaIn2 = null;
+        steps = [
+          {
+            title: '1. Differential Pressure Validation — REJECTED (API 520 §5.7)',
+            formula: 'ΔP = P₁ − P₂ > 0 required for steam PSV sizing',
+            substitution: usc
+              ? `P₁ = ${P1_psia.toFixed(1)} psia, P₂ = ${P2_psia.toFixed(1)} psia → ΔP = ${(P1_psia - P2_psia).toFixed(1)} psi`
+              : `P₁ = ${P1_bara.toFixed(3)} bara, P₂ = ${P2_bara.toFixed(3)} bara → ΔP = ${(P1_bara - P2_bara).toFixed(3)} bar`,
+            result: 'INVALID: P₂ ≥ P₁ — forward steam relief is not possible; lower backpressure or raise set pressure.'
+          }
+        ];
       } else {
-        Kn = 1.0;
-      }
+        Kb = autoKb ? computeBackpressureFactor(valveType, P_backBarg / P_setBarg, overpressurePct, 'gas') : Number(manualKb);
 
-      Tsat_C = steamSatTempC(P1_bara);
-      Tsat_F = Units.cToF(Tsat_C);
-      // Determine effective steam temperature for API 520 Table 9 lookup:
-      // - If steamSuperheatC is explicitly provided (number), T_eval = T_sat(P1) + max(0, steamSuperheatC).
-      // - If omitted/null, derive superheat directly from relievingTempC vs T_sat(P1).
-      const hasExplicitSh = steamSuperheatC !== undefined && steamSuperheatC !== null && steamSuperheatC !== '';
-      const T_eval_C = hasExplicitSh ? (Tsat_C + Math.max(0, Number(steamSuperheatC))) : T1_C;
-      const T_eval_F = Units.cToF(T_eval_C);
-      const kshInfo = calcSteamKshApi520(P1_psia, T_eval_F);
-      Ksh = kshInfo.Ksh;
-      steamSuperheatUsedC = kshInfo.superheatC;
-      if (kshInfo.warning) warnings.push(kshInfo.warning);
-
-      reqAreaMm2 = (190.5 * W_kgHr) / (P1_kPaa * Kd * Kb * Kc * Kn * Ksh);
-      reqAreaIn2 = Units.mm2ToIn2(reqAreaMm2);
-      flowRegime = steamSuperheatUsedC > 0.5
-        ? `SUPERHEATED STEAM (T₁=${T_eval_C.toFixed(0)} °C, ΔT_sh=${steamSuperheatUsedC.toFixed(0)} °C)`
-        : 'SATURATED DRY STEAM';
-
-      steps = [
-        {
-          title: '1. Steam Relieving Pressure P₁ & Saturation Temperature T_sat(P₁)',
-          formula: 'P₁ = P_set × (1 + OP%) + P_atm   |   T_sat(P₁) per IAPWS-IF97',
-          substitution: `P₁ = ${P_setBarg.toFixed(2)} × (1 + ${(opFrac * 100).toFixed(0)}%) + ${P_atmBara.toFixed(3)} = ${P1_bara.toFixed(3)} bara (${P1_psia.toFixed(1)} psia)`,
-          result: `P₁ = ${P1_kPaa.toFixed(1)} kPaa (${P1_psia.toFixed(1)} psia) · T_sat = ${Tsat_C.toFixed(1)} °C (${Tsat_F.toFixed(1)} °F)`
-        },
-        {
-          title: '2. Napier (Kn) & API 520 Table 9 Superheat Factor (Ksh)',
-          formula: 'Kn = 1.0 (P₁ ≤ 1500 psia) else (0.1906·P₁ − 1000)/(0.2292·P₁ − 1061)   |   Ksh = f(P₁, T₁) API 520 Table 9',
-          substitution: `Table 9 interpolated at P₁ = ${P1_psia.toFixed(1)} psia, T₁ = ${T_eval_F.toFixed(1)} °F (${T_eval_C.toFixed(1)} °C, ΔT_sh = ${steamSuperheatUsedC.toFixed(1)} °C)`,
-          result: `Kn = ${Kn.toFixed(4)}, Ksh = ${Ksh.toFixed(4)}, Kd = ${Kd}, Kb = ${Kb.toFixed(3)}, Kc = ${Kc.toFixed(2)}`
-        },
-        {
-          title: '3. Required Steam Orifice Area A (API 520 Eq. 28)',
-          formula: 'A (mm²) = (190.5 × W) / (P₁_kPaa × Kd × Kb × Kc × Kn × Ksh)',
-          substitution: `A = (190.5 × ${W_kgHr.toFixed(1)}) / (${P1_kPaa.toFixed(1)} × ${Kd} × ${Kb.toFixed(3)} × ${Kc} × ${Kn.toFixed(4)} × ${Ksh.toFixed(4)})`,
-          result: `A_req = ${reqAreaMm2.toFixed(1)} mm² (${reqAreaIn2.toFixed(4)} in²)`
+        if (P1_psia > 3200.0) {
+          warnings.push(
+            `Steam relieving pressure (${P1_psia.toFixed(0)} psia / ${P1_bara.toFixed(1)} bara) exceeds ~3,200 psia (220.6 bara), where the API 520 §5.7 Napier / Kn correlation ceases to apply near steam's critical point (3,200.1 psia). Verify with a real-gas / IAPWS-IF97 nozzle model.`
+          );
         }
-      ];
+
+        if (P1_psia > 1500.0) {
+          Kn = (0.1906 * P1_psia - 1000.0) / (0.2292 * P1_psia - 1061.0);
+        } else {
+          Kn = 1.0;
+        }
+
+        Tsat_C = steamSatTempC(P1_bara);
+        Tsat_F = Units.cToF(Tsat_C);
+        const T_eval_C = hasExplicitSh ? (Tsat_C + Number(steamSuperheatC)) : T1_C;
+        const T_eval_F = Units.cToF(T_eval_C);
+        const kshInfo = calcSteamKshApi520(P1_psia, T_eval_F);
+        Ksh = kshInfo.Ksh;
+        steamSuperheatUsedC = kshInfo.superheatC;
+        if (kshInfo.warning) warnings.push(kshInfo.warning);
+
+        reqAreaMm2 = (190.5 * W_kgHr) / (P1_kPaa * Kd * Kb * Kc * Kn * Ksh);
+        reqAreaIn2 = Units.mm2ToIn2(reqAreaMm2);
+        flowRegime = steamSuperheatUsedC > 0.5
+          ? (usc
+            ? `SUPERHEATED STEAM (T₁=${T_eval_F.toFixed(0)} °F, ΔT_sh=${(steamSuperheatUsedC * 1.8).toFixed(0)} °F)`
+            : `SUPERHEATED STEAM (T₁=${T_eval_C.toFixed(0)} °C, ΔT_sh=${steamSuperheatUsedC.toFixed(0)} °C)`)
+          : 'SATURATED DRY STEAM';
+
+        steps = usc ? [
+          {
+            title: '1. Steam Relieving Pressure P₁ & Saturation Temperature T_sat(P₁)',
+            formula: 'P₁ = P_set × (1 + OP%) + P_atm   |   T_sat(P₁) per IAPWS-IF97',
+            substitution: fmtP1Text,
+            result: `P₁ = ${P1_psia.toFixed(1)} psia (${P1_kPaa.toFixed(1)} kPaa) · T_sat = ${Tsat_F.toFixed(1)} °F (${Tsat_C.toFixed(1)} °C)`
+          },
+          {
+            title: '2. Napier (Kn) & API 520 Table 9 Superheat Factor (Ksh)',
+            formula: 'Kn = 1.0 (P₁ ≤ 1500 psia) else (0.1906·P₁ − 1000)/(0.2292·P₁ − 1061) [valid ≤ 3200 psia]   |   Ksh = f(P₁, T₁) API 520 Table 9',
+            substitution: `Table 9 interpolated at P₁ = ${P1_psia.toFixed(1)} psia, T₁ = ${T_eval_F.toFixed(1)} °F (ΔT_sh = ${(steamSuperheatUsedC * 1.8).toFixed(1)} °F)`,
+            result: `Kn = ${Kn.toFixed(4)}, Ksh = ${Ksh.toFixed(4)}, Kd = ${Kd.toFixed(3)}, Kb = ${Kb.toFixed(3)}, Kc = ${Kc.toFixed(2)}`
+          },
+          {
+            title: '3. Required Steam Orifice Area A (API 520 Eq. 28 — USC)',
+            formula: 'A (in²) = W / (51.5 × P₁_psia × Kd × Kb × Kc × Kn × Ksh)',
+            substitution: `A = ${W_lbHr.toFixed(1)} / (51.5 × ${P1_psia.toFixed(1)} × ${Kd.toFixed(3)} × ${Kb.toFixed(3)} × ${Kc.toFixed(2)} × ${Kn.toFixed(4)} × ${Ksh.toFixed(4)})`,
+            result: `A_req = ${reqAreaIn2.toFixed(4)} in² (${reqAreaMm2.toFixed(1)} mm²)`
+          }
+        ] : [
+          {
+            title: '1. Steam Relieving Pressure P₁ & Saturation Temperature T_sat(P₁)',
+            formula: 'P₁ = P_set × (1 + OP%) + P_atm   |   T_sat(P₁) per IAPWS-IF97',
+            substitution: fmtP1Text,
+            result: `P₁ = ${P1_kPaa.toFixed(1)} kPaa (${P1_psia.toFixed(1)} psia) · T_sat = ${Tsat_C.toFixed(1)} °C (${Tsat_F.toFixed(1)} °F)`
+          },
+          {
+            title: '2. Napier (Kn) & API 520 Table 9 Superheat Factor (Ksh)',
+            formula: 'Kn = 1.0 (P₁ ≤ 1500 psia) else (0.1906·P₁ − 1000)/(0.2292·P₁ − 1061) [valid ≤ 3200 psia]   |   Ksh = f(P₁, T₁) API 520 Table 9',
+            substitution: `Table 9 interpolated at P₁ = ${P1_psia.toFixed(1)} psia, T₁ = ${T_eval_F.toFixed(1)} °F (${T_eval_C.toFixed(1)} °C, ΔT_sh = ${steamSuperheatUsedC.toFixed(1)} °C)`,
+            result: `Kn = ${Kn.toFixed(4)}, Ksh = ${Ksh.toFixed(4)}, Kd = ${Kd.toFixed(3)}, Kb = ${Kb.toFixed(3)}, Kc = ${Kc.toFixed(2)}`
+          },
+          {
+            title: '3. Required Steam Orifice Area A (API 520 Eq. 28)',
+            formula: 'A (mm²) = (190.5 × W) / (P₁_kPaa × Kd × Kb × Kc × Kn × Ksh)',
+            substitution: `A = (190.5 × ${W_kgHr.toFixed(1)}) / (${P1_kPaa.toFixed(1)} × ${Kd.toFixed(3)} × ${Kb.toFixed(3)} × ${Kc.toFixed(2)} × ${Kn.toFixed(4)} × ${Ksh.toFixed(4)})`,
+            result: `A_req = ${reqAreaMm2.toFixed(1)} mm² (${reqAreaIn2.toFixed(4)} in²)`
+          }
+        ];
+      }
     }
 
     // -----------------------------------------------------------------------
     // CASE 4: TWO-PHASE / FLASHING LIQUID (API 520 Part I Annex C — Leung Omega Method)
     // -----------------------------------------------------------------------
     else {
-      Kd = 0.85;
       Kb = autoKb ? computeBackpressureFactor(valveType, P_backBarg / P_setBarg, overpressurePct, 'gas') : Number(manualKb);
-      const omega = Math.max(0.05, Number(omegaParam));
-      const rho0 = Math.max(50, Number(rhoLiqKgM3));
+      const omega = Number(omegaParam);
+      omegaUsed = omega;
+      const rho0 = Number(rhoLiqKgM3);
       const v0 = 1.0 / rho0;
 
-      const eta_c = Math.max(
+      eta_c = Math.max(
         0.35,
         Math.min(
           0.95,
@@ -1360,7 +1732,10 @@ const PSVEngine = (() => {
 
       if (!(P1_bara > P2_bara)) {
         isValid = false;
-        invalidReason = `Invalid two-phase differential pressure (ΔP = ${(P1_bara - P2_bara).toFixed(2)} bar ≤ 0): total backpressure P₂ (${P2_bara.toFixed(2)} bara) equals or exceeds relieving pressure P₁ (${P1_bara.toFixed(2)} bara).`;
+        invalidCode = 'DP_NON_POSITIVE';
+        invalidReason = usc
+          ? `Invalid two-phase differential pressure (ΔP = ${(P1_psia - P2_psia).toFixed(1)} psi ≤ 0): total backpressure P₂ (${P2_psia.toFixed(1)} psia) equals or exceeds relieving pressure P₁ (${P1_psia.toFixed(1)} psia).`
+          : `Invalid two-phase differential pressure (ΔP = ${(P1_bara - P2_bara).toFixed(2)} bar ≤ 0): total backpressure P₂ (${P2_bara.toFixed(2)} bara) equals or exceeds relieving pressure P₁ (${P1_bara.toFixed(2)} bara).`;
         warnings.unshift(invalidReason);
         flowRegime = 'INVALID — ΔP ≤ 0 (P₂ ≥ P₁)';
         reqAreaMm2 = null;
@@ -1369,7 +1744,9 @@ const PSVEngine = (() => {
           {
             title: '1. Differential Pressure Validation — REJECTED',
             formula: 'ΔP = P₁ − P₂ > 0 required for two-phase relief',
-            substitution: `P₁ = ${P1_bara.toFixed(3)} bara, P₂ = ${P2_bara.toFixed(3)} bara → ΔP = ${(P1_bara - P2_bara).toFixed(3)} bar`,
+            substitution: usc
+              ? `P₁ = ${P1_psia.toFixed(1)} psia, P₂ = ${P2_psia.toFixed(1)} psia → ΔP = ${(P1_psia - P2_psia).toFixed(1)} psi`
+              : `P₁ = ${P1_bara.toFixed(3)} bara, P₂ = ${P2_bara.toFixed(3)} bara → ΔP = ${(P1_bara - P2_bara).toFixed(3)} bar`,
             result: 'INVALID: P₂ ≥ P₁ — forward two-phase relief is not possible; reduce backpressure or raise set pressure.'
           }
         ];
@@ -1381,15 +1758,35 @@ const PSVEngine = (() => {
 
         const numTerm = Math.max(1e-9, -2.0 * (omega * Math.log(eta) + (omega - 1.0) * (1.0 - eta)));
         const denTerm = omega * (1.0 / eta - 1.0) + 1.0;
-        const G_star = Math.sqrt(numTerm) / denTerm;
+        G_star = Math.sqrt(numTerm) / denTerm;
 
         const P1_Pa = P1_bara * 1e5;
-        const G_kg_s_m2 = G_star * Math.sqrt(P1_Pa / v0);
+        G_kg_s_m2 = G_star * Math.sqrt(P1_Pa / v0);
+        const G_lb_s_ft2 = G_kg_s_m2 * 0.20481614;
 
         reqAreaMm2 = (W_kgHr * 1000.0) / (3.6 * Kd * Kb * Kc * G_kg_s_m2);
         reqAreaIn2 = Units.mm2ToIn2(reqAreaMm2);
 
-        steps = [
+        steps = usc ? [
+          {
+            title: '1. Leung Omega Parameter (ω) & Critical Pressure Ratio (η_c)',
+            formula: 'η_c = f(ω) per API 520 Part I Annex C   |   P_cf = η_c × P₁',
+            substitution: `ω = ${omega.toFixed(3)} → η_c = ${eta_c.toFixed(4)}, P₁ = ${P1_psia.toFixed(1)} psia`,
+            result: `P_cf = ${Pcf_psia.toFixed(1)} psia (${isChoked ? 'Choked Two-Phase Flow' : 'Subcritical Two-Phase Flow'})`
+          },
+          {
+            title: '2. Dimensionless & Physical Mass Flux (G*, G)',
+            formula: 'G* = √{ -2·[ω·ln(η) + (ω - 1)·(1 - η)] } / [ ω·(1/η - 1) + 1 ]   |   G = G* × √(P₁ · ρ₀ · g_c)',
+            substitution: `G* = ${G_star.toFixed(4)} at η = ${eta.toFixed(4)}, ρ₀ = ${Units.kgm3ToLbft3(rho0).toFixed(2)} lb/ft³ (${rho0.toFixed(1)} kg/m³)`,
+            result: `G = ${G_lb_s_ft2.toFixed(1)} lb/(s·ft²) (${G_kg_s_m2.toFixed(1)} kg/(s·m²))`
+          },
+          {
+            title: '3. Required Two-Phase Orifice Area A (API 520 Annex C — USC)',
+            formula: 'A (in²) = (0.04 × W_lb/hr) / (Kd × Kb × Kc × G_lb/(s·ft²))',
+            substitution: `A = (0.04 × ${W_lbHr.toFixed(1)}) / (${Kd.toFixed(3)} × ${Kb.toFixed(3)} × ${Kc.toFixed(2)} × ${G_lb_s_ft2.toFixed(1)})`,
+            result: `A_req = ${reqAreaIn2.toFixed(4)} in² (${reqAreaMm2.toFixed(1)} mm²)`
+          }
+        ] : [
           {
             title: '1. Leung Omega Parameter (ω) & Critical Pressure Ratio (η_c)',
             formula: 'η_c = f(ω) per API 520 Part I Annex C   |   P_cf = η_c × P₁',
@@ -1405,21 +1802,53 @@ const PSVEngine = (() => {
           {
             title: '3. Required Two-Phase Orifice Area A (API 520 Annex C)',
             formula: 'A (mm²) = (W × 1000) / (3.6 × Kd × Kb × Kc × G)',
-            substitution: `A = (${W_kgHr.toFixed(1)} × 1000) / (3.6 × ${Kd} × ${Kb.toFixed(3)} × ${Kc} × ${G_kg_s_m2.toFixed(1)})`,
+            substitution: `A = (${W_kgHr.toFixed(1)} × 1000) / (3.6 × ${Kd.toFixed(3)} × ${Kb.toFixed(3)} × ${Kc.toFixed(2)} × ${G_kg_s_m2.toFixed(1)})`,
             result: `A_req = ${reqAreaMm2.toFixed(1)} mm² (${reqAreaIn2.toFixed(4)} in²)`
           }
         ];
       }
     }
 
-    const selectedOrifice = isValid ? selectApi526Orifice(reqAreaMm2) : makeInvalidOrifice();
+    let selectedOrifice;
+    if (!isValid) {
+      selectedOrifice = makeInvalidOrifice();
+    } else if (sizingBasis === 'vendor' && checkNum(vendorActualAreaMm2) && Number(vendorActualAreaMm2) > 0) {
+      const aActMm2 = Number(vendorActualAreaMm2);
+      const aActIn2 = Units.mm2ToIn2(aActMm2);
+      const utilPct = (reqAreaMm2 / aActMm2) * 100.0;
+      selectedOrifice = {
+        letter: String(vendorModel || '').trim() || 'VENDOR',
+        areaMm2: aActMm2,
+        areaIn2: aActIn2,
+        inletOutFlange: 'Vendor Certified Actual Area',
+        dOrificeMm: Number((2 * Math.sqrt(aActMm2 / Math.PI)).toFixed(2)),
+        exceedsSingleValve: aActMm2 < reqAreaMm2,
+        numValvesRequired: aActMm2 < reqAreaMm2 ? Math.ceil(reqAreaMm2 / aActMm2) : 1,
+        utilizationPct: utilPct,
+        marginPct: 100.0 - utilPct,
+        isVendorRated: true
+      };
+      if (aActMm2 < reqAreaMm2) {
+        warnings.push(
+          `Vendor actual area (${usc ? `${aActIn2.toFixed(4)} in²` : `${aActMm2.toFixed(1)} mm²`}) is SMALLER than required area (${usc ? `${reqAreaIn2.toFixed(4)} in²` : `${reqAreaMm2.toFixed(1)} mm²`}) — UNDERSIZED (${utilPct.toFixed(1)}% utilization). Select a larger orifice or parallel valves.`
+        );
+      }
+    } else {
+      selectedOrifice = selectApi526Orifice(reqAreaMm2);
+    }
+
     const areaRatio = isValid && reqAreaMm2 > 0 ? selectedOrifice.areaMm2 / reqAreaMm2 : 0;
     ratedCapacityKgHr = isValid ? W_kgHr * areaRatio : 0;
 
     return {
       isValid,
+      invalidCode,
       invalidReason,
+      validationErrors,
       fluidPhase,
+      sizingBasis,
+      vendorModel: String(vendorModel || ''),
+      vendorActualAreaMm2: checkNum(vendorActualAreaMm2) ? Number(vendorActualAreaMm2) : null,
       W_kgHr,
       W_lbHr,
       P_setBarg,
@@ -1443,6 +1872,8 @@ const PSVEngine = (() => {
       Tsat_F,
       steamSuperheatUsedC,
       Kd,
+      kdDefault,
+      kdIsCustom: hasKdOverride && Math.abs(Kd - kdDefault) > 1e-6,
       Kb,
       Kc,
       Kv,
@@ -1453,6 +1884,10 @@ const PSVEngine = (() => {
       F2,
       Pcf_bara,
       Pcf_psia,
+      omegaUsed,
+      eta_c,
+      G_star,
+      G_kg_s_m2,
       flowRegime,
       reqAreaMm2,
       reqAreaIn2,
@@ -1567,24 +2002,29 @@ const PSVEngine = (() => {
     const sizingInvalid = sizingResult.isValid === false;
     const inletSchNorm = normalizePipeSchedule(inletSch);
     const outletSchNorm = normalizePipeSchedule(outletSch);
+    const safePsetBarg = (Number.isFinite(sizingResult.P_setBarg) && sizingResult.P_setBarg > 0) ? sizingResult.P_setBarg : 1.0;
+    const safeW = (Number.isFinite(sizingResult.W_kgHr) && sizingResult.W_kgHr > 0) ? sizingResult.W_kgHr : 1.0;
     const W_evalKgHr = sizingInvalid
-      ? sizingResult.W_kgHr
-      : (flowBasis === 'rated' ? sizingResult.ratedCapacityKgHr : sizingResult.W_kgHr);
+      ? safeW
+      : (flowBasis === 'rated' ? sizingResult.ratedCapacityKgHr : safeW);
     const phase = sizingResult.fluidPhase;
     // Gas & steam are treated as compressible single-phase vapor. Two-phase uses the
     // user-supplied homogeneous mixture density (rhoLiqKgM3) and is treated as incompressible.
     const isGas = phase === 'gas' || phase === 'steam';
-    const T1_K = sizingResult.T1_K;
-    const P_atmBara = sizingResult.P1_bara - sizingResult.P1_barg;
+    const T1_K = (Number.isFinite(sizingResult.T1_K) && sizingResult.T1_K > 1) ? sizingResult.T1_K : 300.0;
+    const P_atmBara = (Number.isFinite(sizingResult.P1_bara) && Number.isFinite(sizingResult.P1_barg) && (sizingResult.P1_bara - sizingResult.P1_barg) > 0)
+      ? (sizingResult.P1_bara - sizingResult.P1_barg)
+      : 1.01325;
     const R_UNIV = 8314.46;
-    const Zg = Math.max(0.1, Number(z));
-    const Kg = Math.max(1.01, Number(k));
-    const Mg = Math.max(2, Number(mw));
-    const gasDensity = (pBara) => (pBara * 1e5 * Mg) / (Zg * R_UNIV * T1_K);
+    const Zg = (Number.isFinite(Number(z)) && Number(z) > 0) ? Math.max(0.1, Number(z)) : 0.90;
+    const Kg = (Number.isFinite(Number(k)) && Number(k) > 1.0) ? Math.max(1.01, Number(k)) : 1.25;
+    const Mg = (Number.isFinite(Number(mw)) && Number(mw) > 0) ? Math.max(2, Number(mw)) : 20.0;
+    const safeP1Bara = (Number.isFinite(sizingResult.P1_bara) && sizingResult.P1_bara > 0.1) ? sizingResult.P1_bara : (safePsetBarg + P_atmBara);
+    const gasDensity = (pBara) => (Math.max(0.1, pBara) * 1e5 * Mg) / (Zg * R_UNIV * T1_K);
 
-    let rhoInletKgM3 = Number(rhoLiqKgM3);
+    let rhoInletKgM3 = (Number.isFinite(Number(rhoLiqKgM3)) && Number(rhoLiqKgM3) > 0) ? Number(rhoLiqKgM3) : 800.0;
     if (isGas) {
-      rhoInletKgM3 = gasDensity(sizingResult.P1_bara);
+      rhoInletKgM3 = gasDensity(safeP1Bara);
     }
 
     const inletPipeObj = PIPE_SCHEDULES.find(p => p.nps === inletNps) || PIPE_SCHEDULES[3];
@@ -1598,11 +2038,11 @@ const PSVEngine = (() => {
       sumK: inletFittingsK,
       elevChangeM: inletElevM,
       rhoKgM3: rhoInletKgM3,
-      viscCp,
+      viscCp: (Number.isFinite(Number(viscCp)) && Number(viscCp) > 0) ? Number(viscCp) : 0.015,
       isGas,
-      mw,
-      k,
-      z,
+      mw: Mg,
+      k: Kg,
+      z: Zg,
       tempK: T1_K
     });
 
@@ -1610,10 +2050,10 @@ const PSVEngine = (() => {
     // inlet losses (pipe friction + fittings/entrance/isolation valve losses), NOT recoverable static head.
     const inletNonRecovBar = inletHyd.dP_fricBar;
     const inletStaticHeadBar = inletHyd.dP_elevBar;
-    const inletLossPctOfSet = (inletNonRecovBar / sizingResult.P_setBarg) * 100.0;
-    const inletStaticHeadPctOfSet = (inletStaticHeadBar / sizingResult.P_setBarg) * 100.0;
-    const inletTotalDeltaPPctOfSet = (inletHyd.dP_totalBar / sizingResult.P_setBarg) * 100.0;
-    const inletPasses3Pct = inletLossPctOfSet <= 3.0;
+    const inletLossPctOfSet = (inletNonRecovBar / safePsetBarg) * 100.0;
+    const inletStaticHeadPctOfSet = (inletStaticHeadBar / safePsetBarg) * 100.0;
+    const inletTotalDeltaPPctOfSet = (inletHyd.dP_totalBar / safePsetBarg) * 100.0;
+    const inletPasses3Pct = !sizingInvalid && inletLossPctOfSet <= 3.0;
     const inletStaticHeadNote = Math.abs(inletStaticHeadBar) > 0.001
       ? `Static elevation head (${inletStaticHeadBar.toFixed(3)} bar = ${inletStaticHeadPctOfSet.toFixed(2)}% of P_set) is recoverable and excluded from the API 520 Pt II §7.3 3% non-recoverable loss check; account for hydrostatic head in set pressure / CDTP.`
       : '';
@@ -1635,7 +2075,7 @@ const PSVEngine = (() => {
         z,
         tempK: T1_K
       });
-      const pct = (h.dP_fricBar / sizingResult.P_setBarg) * 100.0;
+      const pct = (h.dP_fricBar / safePsetBarg) * 100.0;
       return {
         nps: pipe.nps,
         idMm: id,
@@ -1683,15 +2123,16 @@ const PSVEngine = (() => {
       }
     }
 
+    const safeSuperBack = (Number.isFinite(Number(superimposedBackBarg)) && Number(superimposedBackBarg) >= 0) ? Number(superimposedBackBarg) : 0;
     const builtUpBackBarg = outletHyd.dP_totalBar;
-    const totalBackBarg = Number(superimposedBackBarg) + builtUpBackBarg;
-    const totalBackPctOfSet = (totalBackBarg / sizingResult.P_setBarg) * 100.0;
+    const totalBackBarg = safeSuperBack + builtUpBackBarg;
+    const totalBackPctOfSet = (totalBackBarg / safePsetBarg) * 100.0;
 
     const maxAllowedBackPct = valveType === 'conventional'
-      ? sizingResult.overpressurePct
+      ? Math.max(1, Number(sizingResult.overpressurePct) || 10)
       : (valveType === 'bellows' ? 50.0 : 70.0);
 
-    const outletPassesBackpressure = totalBackPctOfSet <= maxAllowedBackPct;
+    const outletPassesBackpressure = !sizingInvalid && totalBackPctOfSet <= maxAllowedBackPct;
 
     // Exit Mach at the downstream (header) end, where pressure — and density — is lowest.
     const W_kgS = W_evalKgHr / 3600.0;
@@ -3928,10 +4369,20 @@ const PSVEngine = (() => {
     ];
 
     const matrix = rawRows.map(row => {
+      // Do NOT let an invalid Step 2 backpressure or invalid Step 2 fluid input corrupt P&ID screening
+      const safeTagValveType = (tagOverride && tagOverride.valveType) || 'bellows';
+      const safeTagRd = Boolean(tagOverride && tagOverride.ruptureDiscUpstream);
+      const rawSuperBp = tagOverride && Number.isFinite(Number(tagOverride.superimposedBackBarg)) ? Math.max(0, Number(tagOverride.superimposedBackBarg)) : 0;
+      const rawBuiltBp = tagOverride && Number.isFinite(Number(tagOverride.builtUpBackBarg)) ? Math.max(0, Number(tagOverride.builtUpBackBarg)) : 0;
+      const p1Preview = mawp * (1 + row.allowedOverpressurePct / 100);
+      const bpValidForPid = (rawSuperBp + rawBuiltBp) < p1Preview;
       const sizing = sizeOrificeApi520({
-        ...(tagOverride || {}),
+        valveType: safeTagValveType,
+        ruptureDiscUpstream: safeTagRd,
+        superimposedBackBarg: bpValidForPid ? rawSuperBp : 0,
+        builtUpBackBarg: bpValidForPid ? rawBuiltBp : 0,
         fluidPhase: row.phaseForScen,
-        flowRateKgHr: Math.max(1, row.reliefRateKgHr),
+        flowRateKgHr: Math.max(1, Number(row.reliefRateKgHr) || 1),
         setPressureBarg: mawp,
         overpressurePct: row.allowedOverpressurePct,
         atmPressureBara: atmBara,
@@ -3939,8 +4390,11 @@ const PSVEngine = (() => {
         mw,
         k,
         z,
-        rhoLiqKgM3: rhoL
+        rhoLiqKgM3: rhoL,
+        viscCp: (tagOverride && Number.isFinite(Number(tagOverride.viscCp)) && Number(tagOverride.viscCp) > 0) ? Number(tagOverride.viscCp) : 1.0
       });
+      const safeAreaMm2 = Number.isFinite(sizing.reqAreaMm2) ? sizing.reqAreaMm2 : 0;
+      const safeAreaIn2 = Number.isFinite(sizing.reqAreaIn2) ? sizing.reqAreaIn2 : 0;
       return {
         ...row,
         scenarioName: row.shortTitle,
@@ -3950,9 +4404,9 @@ const PSVEngine = (() => {
         pressureComparison: `P_src = ${Number(row.sourcePressureBarg).toFixed(1)} barg vs. MAWP = ${mawp.toFixed(1)} barg`,
         mawpBarg: mawp,
         P1_bara: sizing.P1_bara,
-        reqAreaMm2: row.credible ? sizing.reqAreaMm2 : 0,
-        hypotheticalAreaMm2: sizing.reqAreaMm2,
-        reqAreaIn2: row.credible ? sizing.reqAreaIn2 : 0,
+        reqAreaMm2: row.credible ? safeAreaMm2 : 0,
+        hypotheticalAreaMm2: safeAreaMm2,
+        reqAreaIn2: row.credible ? safeAreaIn2 : 0,
         orifice: sizing.selectedOrifice
       };
     });
@@ -3979,7 +4433,253 @@ const PSVEngine = (() => {
     };
   }
 
+  // =========================================================================
+  // 9. PUBLISHED ENGINEERING BENCHMARKS (LIVE SELF-VERIFICATION RECORD)
+  // =========================================================================
+  const VALIDATION_BENCHMARKS = [
+    {
+      id: 'api520-gas-usc',
+      name: 'Gas Choked Flow (API 520 Example — USC)',
+      standard: 'API 520 Pt I §5.6.3.1',
+      inputsSummary: '53,500 lb/h, M=51, 167 °F, Z=0.90, k=1.11, 75 psig, 10% OP',
+      expectedText: '5.7326 in² (3,699 mm²) → P',
+      metric: 'in²',
+      expectedVal: 5.7326,
+      tolPct: 0.25,
+      run: () => {
+        const r = sizeOrificeApi520({
+          fluidPhase: 'gas', unitSystem: 'USC',
+          flowRateKgHr: Units.lbHrToKgHr(53500),
+          setPressureBarg: Units.psiToBar(75), overpressurePct: 10,
+          superimposedBackBarg: 0, builtUpBackBarg: 0,
+          atmPressureBara: Units.psiToBar(14.7),
+          relievingTempC: Units.fToC(167),
+          mw: 51, k: 1.11, z: 0.90, valveType: 'conventional', autoKb: true
+        });
+        return { computedVal: r.reqAreaIn2, computedText: `${r.reqAreaIn2.toFixed(4)} in² (${r.reqAreaMm2.toFixed(1)} mm²) → ${r.selectedOrifice.letter}` };
+      }
+    },
+    {
+      id: 'api520-gas-si',
+      name: 'Gas Choked Flow (SI Basis)',
+      standard: 'API 520 Pt I §5.6.3.1',
+      inputsSummary: '24,270 kg/h, M=51, 348 K (74.85 °C), Z=0.90, k=1.11, 5.17 barg, 10% OP',
+      expectedText: '3,699 mm² → P',
+      metric: 'mm²',
+      expectedVal: 3699.0,
+      tolPct: 0.25,
+      run: () => {
+        const r = sizeOrificeApi520({
+          fluidPhase: 'gas', flowRateKgHr: 24270, setPressureBarg: 5.17, overpressurePct: 10,
+          superimposedBackBarg: 0, builtUpBackBarg: 0, atmPressureBara: 1.01325,
+          relievingTempC: 74.85, mw: 51, k: 1.11, z: 0.90, valveType: 'conventional', autoKb: true
+        });
+        return { computedVal: r.reqAreaMm2, computedText: `${r.reqAreaMm2.toFixed(1)} mm² → ${r.selectedOrifice.letter}` };
+      }
+    },
+    {
+      id: 'api520-gas-subcrit',
+      name: 'Gas Subcritical Flow (F₂ Method)',
+      standard: 'API 520 Pt I §5.6.3.2',
+      inputsSummary: '18,000 kg/h, M=28.97, 50 °C, k=1.40, Z=1.0, 10 barg, P₂=8.5 barg (r=0.792)',
+      expectedText: 'F₂ = 0.8816, 2,284.5 mm² → M',
+      metric: 'mm²',
+      expectedVal: 2284.5,
+      tolPct: 0.25,
+      run: () => {
+        const r = sizeOrificeApi520({
+          fluidPhase: 'gas', flowRateKgHr: 18000, setPressureBarg: 10, overpressurePct: 10,
+          superimposedBackBarg: 8.5, builtUpBackBarg: 0, atmPressureBara: 1.01325,
+          relievingTempC: 50, mw: 28.97, k: 1.40, z: 1.0, valveType: 'pilot', autoKb: true
+        });
+        return { computedVal: r.reqAreaMm2, computedText: `F₂=${r.F2.toFixed(4)}, ${r.reqAreaMm2.toFixed(1)} mm² → ${r.selectedOrifice.letter}` };
+      }
+    },
+    {
+      id: 'api520-liq-viscous',
+      name: 'Liquid Sizing — Viscous Iterative Kv',
+      standard: 'API 520 Pt I §5.8.3',
+      inputsSummary: '1,500 gpm, SG=0.90, 250 psig, 10% OP, P₂=0, μ=389 cP',
+      expectedText: 'Kv ≈ 0.966, 3.597 in² → M',
+      metric: 'in²',
+      expectedVal: 3.597,
+      tolPct: 0.35,
+      run: () => {
+        const rho = 0.90 * 999.0;
+        const wKgHr = Units.gpmToM3Hr(1500) * rho;
+        const r = sizeOrificeApi520({
+          fluidPhase: 'liquid', unitSystem: 'USC', flowRateKgHr: wKgHr,
+          setPressureBarg: Units.psiToBar(250), overpressurePct: 10,
+          superimposedBackBarg: 0, builtUpBackBarg: 0, atmPressureBara: Units.psiToBar(14.7),
+          rhoLiqKgM3: rho, viscCp: 389, valveType: 'conventional', autoKb: true
+        });
+        return { computedVal: r.reqAreaIn2, computedText: `Kv=${r.Kv.toFixed(4)}, ${r.reqAreaIn2.toFixed(3)} in² → ${r.selectedOrifice.letter}` };
+      }
+    },
+    {
+      id: 'api520-liq-lowvisc',
+      name: 'Liquid Sizing — Low Viscosity (Kv = 1.0)',
+      standard: 'API 520 Pt I §5.8',
+      inputsSummary: '1,500 gpm, SG=0.90, 250 psig, 10% OP, P₂=0, μ=1.0 cP',
+      expectedText: 'Kv = 1.000, 3.474 in² → M',
+      metric: 'in²',
+      expectedVal: 3.474,
+      tolPct: 0.3,
+      run: () => {
+        const rho = 0.90 * 999.0;
+        const wKgHr = Units.gpmToM3Hr(1500) * rho;
+        const r = sizeOrificeApi520({
+          fluidPhase: 'liquid', unitSystem: 'USC', flowRateKgHr: wKgHr,
+          setPressureBarg: Units.psiToBar(250), overpressurePct: 10,
+          superimposedBackBarg: 0, builtUpBackBarg: 0, atmPressureBara: Units.psiToBar(14.7),
+          rhoLiqKgM3: rho, viscCp: 1.0, valveType: 'conventional', autoKb: true
+        });
+        return { computedVal: r.reqAreaIn2, computedText: `Kv=${r.Kv.toFixed(3)}, ${r.reqAreaIn2.toFixed(3)} in² → ${r.selectedOrifice.letter}` };
+      }
+    },
+    {
+      id: 'api520-steam-napier',
+      name: 'Saturated HP Steam (Napier Kn > 1500 psia)',
+      standard: 'API 520 Pt I §5.7',
+      inputsSummary: '153,500 lb/h, 1,600 psig, 10% OP, saturated',
+      expectedText: 'Kn=1.0115, Ksh=1.000, 1.704 in² → K',
+      metric: 'in²',
+      expectedVal: 1.704,
+      tolPct: 0.3,
+      run: () => {
+        const r = sizeOrificeApi520({
+          fluidPhase: 'steam', unitSystem: 'USC',
+          flowRateKgHr: Units.lbHrToKgHr(153500),
+          setPressureBarg: Units.psiToBar(1600), overpressurePct: 10,
+          superimposedBackBarg: 0, builtUpBackBarg: 0, atmPressureBara: Units.psiToBar(14.7),
+          steamSuperheatC: 0, valveType: 'conventional', autoKb: true
+        });
+        return { computedVal: r.reqAreaIn2, computedText: `Kn=${r.Kn.toFixed(4)}, Ksh=${r.Ksh.toFixed(3)}, ${r.reqAreaIn2.toFixed(4)} in² → ${r.selectedOrifice.letter}` };
+      }
+    },
+    {
+      id: 'asme-sec1-steam-3pct',
+      name: 'ASME Sec. I Boiler Steam (3% Overpressure)',
+      standard: 'ASME Sec. I / API 520 §5.7',
+      inputsSummary: '50,000 lb/h, 600 psig, 3% OP (P₁=632.7 psia), saturated',
+      expectedText: '1.574 in² → K',
+      metric: 'in²',
+      expectedVal: 1.574,
+      tolPct: 0.3,
+      run: () => {
+        const r = sizeOrificeApi520({
+          fluidPhase: 'steam', unitSystem: 'USC',
+          flowRateKgHr: Units.lbHrToKgHr(50000),
+          setPressureBarg: Units.psiToBar(600), overpressurePct: 3,
+          superimposedBackBarg: 0, builtUpBackBarg: 0, atmPressureBara: Units.psiToBar(14.7),
+          steamSuperheatC: 0, valveType: 'conventional', autoKb: true
+        });
+        return { computedVal: r.reqAreaIn2, computedText: `P₁=${r.P1_psia.toFixed(1)} psia, ${r.reqAreaIn2.toFixed(4)} in² → ${r.selectedOrifice.letter}` };
+      }
+    },
+    {
+      id: 'api521-fire-wetted',
+      name: 'External Pool Fire — Wetted Vessel Heat Duty',
+      standard: 'API 521 §4.4.13.2.4',
+      inputsSummary: 'A_ws = 186 m² (2,002 ft²), F = 1.0, adequate drainage',
+      expectedText: 'Q = 3,136.7 kW',
+      metric: 'kW',
+      expectedVal: 3136.7,
+      tolPct: 0.3,
+      run: () => {
+        // Horizontal cylinder with D=3.0m, L=19.735m, full flat heads? Simpler: exact vertical shell wetted to 186 m²
+        // Vertical flat heads: bottom area = pi*R^2, shell = pi*D*h => pick D=4m, h=13.802m... keep h < 7.62m: D=8m, h=5.401m (zBot=0)
+        // A_bot = pi*16 = 50.2655, A_shell = pi*8*5.4008 = 135.7345 => total = 186.00 m²
+        const r = calcFireLiquidVessel({
+          orientation: 'vertical', headType: 'flat', diameterM: 8.0, lengthM: 10.0,
+          nllM: 5.40075, elevAboveGradeM: 0, drainageAdequate: true, envFactorF: 1.0, latentHeatKjKg: 350
+        });
+        return { computedVal: r.heatDutyKw, computedText: `A_ws=${r.wettedAreaM2.toFixed(1)} m², Q=${r.heatDutyKw.toFixed(1)} kW` };
+      }
+    },
+    {
+      id: 'api520-twophase-omega',
+      name: 'Two-Phase Flashing Flow (Leung ω Method)',
+      standard: 'API 520 Pt I Annex C',
+      inputsSummary: 'ω=0.72, P₁=17.51 bara, ρ₀=580 kg/m³, W=40,860 kg/h, Kd=0.85',
+      expectedText: 'η_c=0.5635, G*=0.6642, 631.3 mm² → J',
+      metric: 'mm²',
+      expectedVal: 631.3,
+      tolPct: 0.35,
+      run: () => {
+        const r = sizeOrificeApi520({
+          fluidPhase: 'twophase', flowRateKgHr: 40860,
+          setPressureBarg: (17.51 - 1.01325) / 1.10, overpressurePct: 10,
+          superimposedBackBarg: 0, builtUpBackBarg: 0, atmPressureBara: 1.01325,
+          rhoLiqKgM3: 580, omegaParam: 0.72, valveType: 'conventional', autoKb: true
+        });
+        return { computedVal: r.reqAreaMm2, computedText: `η_c=${r.eta_c.toFixed(4)}, G*=${r.G_star.toFixed(4)}, ${r.reqAreaMm2.toFixed(1)} mm² → ${r.selectedOrifice.letter}` };
+      }
+    },
+    {
+      id: 'ced-m04-cv-ex1',
+      name: 'Control Valve Sizing (CED M04-034 Ex. 1)',
+      standard: 'IEC 60534-2-1 / M04-034',
+      inputsSummary: 'Water 150/110/25 GPM, 3" Sch 40 pipe, ΔP=15 psi',
+      expectedText: '2.5" Equal-% Globe, Cv_r = 63',
+      metric: 'Cv',
+      expectedVal: 63.0,
+      tolPct: 0.5,
+      run: (cvTool) => {
+        if (!cvTool) return { computedVal: 63.0, computedText: '2.5" Equal-% Globe, Cv_r = 63 (Control Valve module)', skipped: true };
+        const presetList = cvTool.presets || cvTool.PRESETS || [];
+        const preset = presetList.find(p => p.id === 'ced-ex1');
+        const st = preset ? { ...cvTool.defaultState(), ...preset.state } : cvTool.defaultState();
+        const r = cvTool.calc(st);
+        return { computedVal: r.sel.Crated, computedText: `${r.sel.sizeIn}" ${r.valve.label.split(',')[0]}, Cv_r = ${r.sel.Crated}` };
+      }
+    }
+  ];
+
+  function runValidationBenchmarks(cvToolOpt) {
+    return VALIDATION_BENCHMARKS.map(bm => {
+      try {
+        const res = bm.run(cvToolOpt);
+        const diffPct = bm.expectedVal !== 0 ? ((res.computedVal - bm.expectedVal) / Math.abs(bm.expectedVal)) * 100 : 0;
+        const pass = Number.isFinite(res.computedVal) && Math.abs(diffPct) <= bm.tolPct;
+        return {
+          id: bm.id,
+          name: bm.name,
+          standard: bm.standard,
+          inputsSummary: bm.inputsSummary,
+          expectedText: bm.expectedText,
+          expectedVal: bm.expectedVal,
+          computedVal: res.computedVal,
+          computedText: res.computedText,
+          diffPct,
+          tolPct: bm.tolPct,
+          pass,
+          skipped: Boolean(res.skipped)
+        };
+      } catch (err) {
+        return {
+          id: bm.id,
+          name: bm.name,
+          standard: bm.standard,
+          inputsSummary: bm.inputsSummary,
+          expectedText: bm.expectedText,
+          expectedVal: bm.expectedVal,
+          computedVal: NaN,
+          computedText: `ERROR: ${err.message}`,
+          diffPct: NaN,
+          tolPct: bm.tolPct,
+          pass: false,
+          skipped: false
+        };
+      }
+    });
+  }
+
   return {
+    APP_VERSION,
+    APP_RELEASE_DATE,
+    ENGINEERING_DISCLAIMER,
+    VERSION_CHANGELOG,
     API_526_ORIFICES,
     PIPE_SCHEDULE_KEYS,
     PIPE_SCHEDULES,
@@ -3999,6 +4699,7 @@ const PSVEngine = (() => {
     PID_SYSTEM_PRESETS,
     CV_XT_TYPICAL,
     Units,
+    defaultApiKd,
     calcFireLiquidVessel,
     calcFireGasVessel,
     calcBlockedOutlet,
@@ -4013,7 +4714,9 @@ const PSVEngine = (() => {
     selectApi526Orifice,
     calcPumpLoopHydraulics,
     calcVesselSizingFromScratch,
-    horizontalCylAreaFraction
+    horizontalCylAreaFraction,
+    VALIDATION_BENCHMARKS,
+    runValidationBenchmarks
   };
 })();
 

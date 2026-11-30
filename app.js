@@ -261,50 +261,59 @@
   }
 
   function fmtFlow(kgHr, digits = 0) {
+    if (kgHr === null || kgHr === undefined || !Number.isFinite(Number(kgHr))) return '—';
     const val = isUSC() ? U.kgHrToLbHr(kgHr) : kgHr;
     const unit = isUSC() ? 'lb/hr' : 'kg/h';
     return `${Number(val).toLocaleString(undefined, { maximumFractionDigits: digits, minimumFractionDigits: digits })} ${unit}`;
   }
 
   function fmtVolFlow(m3Hr, digits = 1) {
+    if (m3Hr === null || m3Hr === undefined || !Number.isFinite(Number(m3Hr))) return '—';
     const val = isUSC() ? U.m3HrToGpm(m3Hr) : m3Hr;
     const unit = isUSC() ? 'gpm' : 'm³/h';
     return `${Number(val).toFixed(digits)} ${unit}`;
   }
 
   function fmtHead(m, digits = 1) {
+    if (m === null || m === undefined || !Number.isFinite(Number(m))) return '—';
     const val = isUSC() ? U.mToFt(m) : m;
     const unit = isUSC() ? 'ft' : 'm';
     return `${Number(val).toFixed(digits)} ${unit}`;
   }
 
   function fmtPressG(barg, digits = 2) {
+    if (barg === null || barg === undefined || !Number.isFinite(Number(barg))) return '—';
     const val = isUSC() ? U.barToPsi(barg) : barg;
     const unit = isUSC() ? 'psig' : 'barg';
     return `${Number(val).toFixed(digits)} ${unit}`;
   }
 
   function fmtPressA(bara, digits = 2) {
+    if (bara === null || bara === undefined || !Number.isFinite(Number(bara))) return '—';
     const val = isUSC() ? U.barToPsi(bara) : bara;
     const unit = isUSC() ? 'psia' : 'bara';
     return `${Number(val).toFixed(digits)} ${unit}`;
   }
 
   function fmtTemp(tempC, digits = 1) {
+    if (tempC === null || tempC === undefined || !Number.isFinite(Number(tempC))) return '—';
     const val = isUSC() ? U.cToF(tempC) : tempC;
     const unit = isUSC() ? '°F' : '°C';
     return `${Number(val).toFixed(digits)} ${unit}`;
   }
 
   function fmtArea(mm2) {
+    if (mm2 === null || mm2 === undefined || !Number.isFinite(Number(mm2))) return '—';
+    const v = Number(mm2);
     if (isUSC()) {
-      return `${U.mm2ToIn2(mm2).toFixed(4)} in² (${mm2.toFixed(1)} mm²)`;
+      return `${U.mm2ToIn2(v).toFixed(4)} in² (${v.toFixed(1)} mm²)`;
     }
-    return `${mm2.toFixed(1)} mm² (${U.mm2ToIn2(mm2).toFixed(4)} in²)`;
+    return `${v.toFixed(1)} mm² (${U.mm2ToIn2(v).toFixed(4)} in²)`;
   }
 
   // Differential pressure (no gauge/absolute suffix)
   function fmtDP(bar, digits = 3) {
+    if (bar === null || bar === undefined || !Number.isFinite(Number(bar))) return '—';
     const val = isUSC() ? U.barToPsi(bar) : bar;
     return `${Number(val).toFixed(digits)} ${isUSC() ? 'psi' : 'bar'}`;
   }
@@ -317,6 +326,16 @@
     return Number.isFinite(v) ? v : def;
   }
 
+  // Strict numeric reader: returns NaN when blank or unparseable (no silent default substitution)
+  function readRawNum(id) {
+    const el = document.getElementById(id);
+    if (!el) return NaN;
+    const raw = String(el.value ?? '').trim();
+    if (raw === '') return NaN;
+    const v = Number(raw);
+    return Number.isFinite(v) ? v : NaN;
+  }
+
   // Escape user-provided text before inserting into innerHTML / SVG
   function escapeHtml(s) {
     return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -327,7 +346,7 @@
     const autoKb = tag === state.tag ? state.autoKb : (tag.autoKb ?? true);
     const manualKb = tag === state.tag ? state.manualKb : (tag.manualKb ?? 1.0);
     const flowBasis = tag === state.tag ? state.flowBasis : (tag.flowBasis || 'rated');
-    const sizing = sizeOrificeForTag({ ...tag, autoKb, manualKb });
+    const sizing = sizeOrificeForTag({ ...tag, autoKb, manualKb, unitSystem: state.unitSystem });
     const hyd = E.calcLineHydraulicsApi520Part2(sizing, { ...tag, flowBasis });
     return { sizing, hyd };
   }
@@ -446,9 +465,9 @@
       omegaInfo = resolveOmega(tag);
       tag = { ...tag, omegaParam: omegaInfo.omega };
     }
-    const sizing = E.sizeOrificeApi520(tag);
+    const sizing = E.sizeOrificeApi520({ unitSystem: state.unitSystem, ...tag });
     if (omegaInfo) sizing.omegaInfo = omegaInfo;
-    if (tag.fluidPhase === 'twophase' && tag.twoPhaseInlet === 'subcooled' && Ext && Ext.calcSubcooledOmegaSizing) {
+    if (sizing.isValid !== false && tag.fluidPhase === 'twophase' && tag.twoPhaseInlet === 'subcooled' && Ext && Ext.calcSubcooledOmegaSizing) {
       try {
         const sub = Ext.calcSubcooledOmegaSizing({
           flowRateKgHr: sizing.W_kgHr, P0_bara: sizing.P1_bara, Ps_bara: Number(tag.tpPsatBara), rhoLiq0KgM3: Number(tag.rhoLiqKgM3),
@@ -529,6 +548,74 @@
       else if (t === 'density') el.textContent = isUSC() ? 'lb/ft³' : 'kg/m³';
       else if (t === 'length') el.textContent = isUSC() ? 'ft' : 'm';
       else if (t === 'latent') el.textContent = isUSC() ? 'BTU/lb' : 'kJ/kg';
+      else if (t === 'mw') el.textContent = isUSC() ? 'lb/lbmol' : 'kg/kmol';
+      else if (t === 'visc') el.textContent = isUSC() ? 'cP' : 'mPa·s (cP)';
+      else if (t === 'area') el.textContent = isUSC() ? 'in²' : 'mm²';
+    });
+    updateLiquidAndPhaseFieldChrome();
+  }
+
+  function updateLiquidAndPhaseFieldChrome() {
+    const t = state.tag;
+    const isLiq = t.fluidPhase === 'liquid';
+    const isTp = t.fluidPhase === 'twophase';
+    const isLiqVol = isLiq && t.liquidInputBasis === 'volumetric';
+
+    const liqWrap = document.getElementById('liquidFlowBasisWrap');
+    if (liqWrap) liqWrap.style.display = isLiq ? '' : 'none';
+    document.querySelectorAll('#liquidFlowBasisGroup .seg-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.lbasis === (t.liquidInputBasis || 'mass'));
+    });
+
+    const lblFlow = document.getElementById('lblFlowRateText');
+    const symFlow = document.getElementById('symFlowRate');
+    const addonFlow = document.getElementById('addonFlowRate');
+    if (lblFlow) lblFlow.textContent = isLiqVol ? 'Required Volume Flow' : 'Required Relief Rate';
+    if (symFlow) symFlow.textContent = isLiqVol ? 'Q' : 'W';
+    if (addonFlow) addonFlow.textContent = isLiqVol ? (isUSC() ? 'gpm' : 'm³/h') : (isUSC() ? 'lb/hr' : 'kg/h');
+
+    const lblRho = document.getElementById('lblRhoLiqText');
+    const symRho = document.getElementById('symRhoLiq');
+    const addonRho = document.getElementById('addonRhoLiq');
+    const rhoHint = document.getElementById('rhoLiqHint');
+    if (isLiqVol) {
+      if (lblRho) lblRho.textContent = 'Specific Gravity (Water = 1)';
+      if (symRho) symRho.textContent = 'SG';
+      if (addonRho) addonRho.textContent = 'SG';
+      if (rhoHint) { rhoHint.style.display = 'none'; rhoHint.textContent = ''; }
+    } else if (isTp) {
+      if (lblRho) lblRho.textContent = 'Inlet Mixture Density (ρ₀)';
+      if (symRho) symRho.textContent = 'ρ₀';
+      if (addonRho) addonRho.textContent = isUSC() ? 'lb/ft³' : 'kg/m³';
+      if (rhoHint) {
+        rhoHint.style.display = '';
+        rhoHint.textContent = 'Homogeneous two-phase inlet mixture density ρ₀ = 1/v₀ (equals liquid density only for saturated liquid inlet).';
+      }
+    } else {
+      if (lblRho) lblRho.textContent = 'Liquid Density';
+      if (symRho) symRho.textContent = 'ρ';
+      if (addonRho) addonRho.textContent = isUSC() ? 'lb/ft³' : 'kg/m³';
+      if (rhoHint) { rhoHint.style.display = 'none'; rhoHint.textContent = ''; }
+    }
+
+    const sumEl = document.getElementById('liquidBasisSummary');
+    if (sumEl && isLiq) {
+      if (Number.isFinite(t.flowRateKgHr) && t.flowRateKgHr > 0 && Number.isFinite(t.rhoLiqKgM3) && t.rhoLiqKgM3 > 0) {
+        const sg = t.rhoLiqKgM3 / 999.0;
+        const qM3 = t.flowRateKgHr / t.rhoLiqKgM3;
+        sumEl.textContent = isLiqVol
+          ? `= ${fmtFlow(t.flowRateKgHr, 0)} · ρ = ${isUSC() ? U.kgm3ToLbft3(t.rhoLiqKgM3).toFixed(2) + ' lb/ft³' : t.rhoLiqKgM3.toFixed(1) + ' kg/m³'}`
+          : `= ${fmtVolFlow(qM3, 1)} · SG = ${sg.toFixed(3)}`;
+      } else {
+        sumEl.textContent = '';
+      }
+    }
+  }
+
+  function syncCtxTitles() {
+    ['ctxTagNumber', 'ctxService', 'ctxEquipment', 'ctxProject', 'ctxClient', 'ctxPid'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.title = el.value || '';
     });
   }
 
@@ -543,6 +630,7 @@
     document.getElementById('ctxProject').value = t.projectTitle || '';
     document.getElementById('ctxClient').value = t.clientName || '';
     document.getElementById('ctxPid').value = t.pidNumber || '';
+    syncCtxTitles();
     const ctxSum = document.getElementById('tagContextSummary');
     if (ctxSum) {
       const parts = [t.tagNumber || 'PSV', t.equipmentProtected || t.service].filter(Boolean);
@@ -562,54 +650,105 @@
     document.getElementById('fgSteamSh').style.display = t.fluidPhase === 'steam' ? '' : 'none';
     document.getElementById('fgOmega').style.display = t.fluidPhase === 'twophase' ? '' : 'none';
 
+    const isLiqVol = t.fluidPhase === 'liquid' && t.liquidInputBasis === 'volumetric';
     document.getElementById('fluidPresetSelect').value = t.fluidPresetKey || 'custom';
-    document.getElementById('inpMw').value = Number(t.mw).toFixed(2);
-    document.getElementById('inpK').value = Number(t.k).toFixed(2);
-    document.getElementById('inpZ').value = Number(t.z).toFixed(2);
-    document.getElementById('inpRhoLiq').value = isUSC()
-      ? U.kgm3ToLbft3(t.rhoLiqKgM3).toFixed(2)
-      : Number(t.rhoLiqKgM3).toFixed(1);
-    document.getElementById('inpVisc').value = Number(t.viscCp);
-    document.getElementById('inpSteamSh').value = isUSC()
-      ? (t.steamSuperheatC * 1.8).toFixed(1)
-      : Number(t.steamSuperheatC).toFixed(1);
-    document.getElementById('inpOmega').value = Number(t.omegaParam || 0.65).toFixed(2);
+    document.getElementById('inpMw').value = Number.isFinite(t.mw) ? Number(t.mw).toFixed(2) : '';
+    document.getElementById('inpK').value = Number.isFinite(t.k) ? Number(t.k).toFixed(2) : '';
+    document.getElementById('inpZ').value = Number.isFinite(t.z) ? Number(t.z).toFixed(2) : '';
+    if (isLiqVol) {
+      document.getElementById('inpRhoLiq').step = '0.005';
+      document.getElementById('inpRhoLiq').value = Number.isFinite(t.rhoLiqKgM3) ? (t.rhoLiqKgM3 / 999.0).toFixed(3) : '';
+    } else {
+      document.getElementById('inpRhoLiq').step = '0.5';
+      document.getElementById('inpRhoLiq').value = Number.isFinite(t.rhoLiqKgM3)
+        ? (isUSC() ? U.kgm3ToLbft3(t.rhoLiqKgM3).toFixed(2) : Number(t.rhoLiqKgM3).toFixed(1))
+        : '';
+    }
+    document.getElementById('inpVisc').value = Number.isFinite(t.viscCp) ? Number(t.viscCp) : '';
+    document.getElementById('inpSteamSh').value = Number.isFinite(t.steamSuperheatC)
+      ? (isUSC() ? (t.steamSuperheatC * 1.8).toFixed(1) : Number(t.steamSuperheatC).toFixed(1))
+      : '';
+    document.getElementById('inpOmega').value = Number.isFinite(t.omegaParam) ? Number(t.omegaParam).toFixed(2) : '';
     syncTwoPhaseMethodToDom(t);
 
     // Process conditions
-    document.getElementById('inpFlowRate').value = isUSC()
-      ? Math.round(U.kgHrToLbHr(t.flowRateKgHr))
-      : Math.round(t.flowRateKgHr);
-    document.getElementById('inpRelievingTemp').value = isUSC()
-      ? U.cToF(t.relievingTempC).toFixed(1)
-      : Number(t.relievingTempC).toFixed(1);
-    document.getElementById('inpOpPressure').value = isUSC()
-      ? U.barToPsi(t.operatingPressureBarg).toFixed(1)
-      : Number(t.operatingPressureBarg).toFixed(2);
-    document.getElementById('inpSetPressure').value = isUSC()
-      ? U.barToPsi(t.setPressureBarg).toFixed(1)
-      : Number(t.setPressureBarg).toFixed(2);
-    document.getElementById('inpOverpressurePct').value = String(t.overpressurePct);
-    document.getElementById('inpAtmPressure').value = isUSC()
-      ? U.barToPsi(t.atmPressureBara).toFixed(2)
-      : Number(t.atmPressureBara).toFixed(3);
-    document.getElementById('inpSuperBack').value = isUSC()
-      ? U.barToPsi(t.superimposedBackBarg).toFixed(2)
-      : Number(t.superimposedBackBarg).toFixed(2);
-    document.getElementById('inpBuiltUpBack').value = isUSC()
-      ? U.barToPsi(t.builtUpBackBarg).toFixed(2)
-      : Number(t.builtUpBackBarg).toFixed(2);
+    if (isLiqVol) {
+      const qM3Hr = (Number.isFinite(t.flowRateKgHr) && Number.isFinite(t.rhoLiqKgM3) && t.rhoLiqKgM3 > 0)
+        ? (t.flowRateKgHr / t.rhoLiqKgM3) : NaN;
+      document.getElementById('inpFlowRate').value = Number.isFinite(qM3Hr)
+        ? (isUSC() ? U.m3HrToGpm(qM3Hr).toFixed(1) : qM3Hr.toFixed(2))
+        : '';
+    } else {
+      document.getElementById('inpFlowRate').value = Number.isFinite(t.flowRateKgHr)
+        ? (isUSC() ? Math.round(U.kgHrToLbHr(t.flowRateKgHr)) : Math.round(t.flowRateKgHr))
+        : '';
+    }
+    document.getElementById('inpRelievingTemp').value = Number.isFinite(t.relievingTempC)
+      ? (isUSC() ? U.cToF(t.relievingTempC).toFixed(1) : Number(t.relievingTempC).toFixed(1))
+      : '';
+    document.getElementById('inpOpPressure').value = Number.isFinite(t.operatingPressureBarg)
+      ? (isUSC() ? U.barToPsi(t.operatingPressureBarg).toFixed(1) : Number(t.operatingPressureBarg).toFixed(2))
+      : '';
+    document.getElementById('inpSetPressure').value = Number.isFinite(t.setPressureBarg)
+      ? (isUSC() ? U.barToPsi(t.setPressureBarg).toFixed(1) : Number(t.setPressureBarg).toFixed(2))
+      : '';
 
-    // Valve Type
+    const opSel = document.getElementById('inpOverpressurePct');
+    const fgCustomOp = document.getElementById('fgCustomOverpressure');
+    const inpCustomOp = document.getElementById('inpCustomOverpressurePct');
+    const stdOps = ['3', '10', '16', '21'];
+    const opStr = Number.isFinite(t.overpressurePct) ? String(Number(t.overpressurePct)) : '10';
+    if (t.overpressureMode === 'custom' || !stdOps.includes(opStr)) {
+      opSel.value = 'custom';
+      if (fgCustomOp) fgCustomOp.style.display = '';
+      if (inpCustomOp) inpCustomOp.value = Number.isFinite(t.overpressurePct) ? Number(t.overpressurePct) : '';
+    } else {
+      opSel.value = opStr;
+      if (fgCustomOp) fgCustomOp.style.display = 'none';
+      if (inpCustomOp) inpCustomOp.value = opStr;
+    }
+
+    document.getElementById('inpAtmPressure').value = Number.isFinite(t.atmPressureBara)
+      ? (isUSC() ? U.barToPsi(t.atmPressureBara).toFixed(2) : Number(t.atmPressureBara).toFixed(3))
+      : '';
+    document.getElementById('inpSuperBack').value = Number.isFinite(t.superimposedBackBarg)
+      ? (isUSC() ? U.barToPsi(t.superimposedBackBarg).toFixed(2) : Number(t.superimposedBackBarg).toFixed(2))
+      : '';
+    document.getElementById('inpBuiltUpBack').value = Number.isFinite(t.builtUpBackBarg)
+      ? (isUSC() ? U.barToPsi(t.builtUpBackBarg).toFixed(2) : Number(t.builtUpBackBarg).toFixed(2))
+      : '';
+
+    // Valve Type, Sizing Basis, Editable Kd, Vendor Actual Area
     document.querySelectorAll('#valveTypeGroup .seg-btn').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.vtype === t.valveType);
     });
+    const basis = t.sizingBasis === 'vendor' ? 'vendor' : 'api526';
+    const selBasis = document.getElementById('inpSizingBasis');
+    if (selBasis) selBasis.value = basis;
+    const fgVendorArea = document.getElementById('fgVendorArea');
+    const fgVendorModel = document.getElementById('fgVendorModel');
+    if (fgVendorArea) fgVendorArea.style.display = basis === 'vendor' ? '' : 'none';
+    if (fgVendorModel) fgVendorModel.style.display = basis === 'vendor' ? '' : 'none';
+    const kdDef = E.defaultApiKd ? E.defaultApiKd(t.fluidPhase) : 0.975;
+    const kdVal = (t.kdOverride !== undefined && t.kdOverride !== null && t.kdOverride !== '') ? Number(t.kdOverride) : kdDef;
+    const inpKd = document.getElementById('inpKdOverride');
+    if (inpKd) inpKd.value = Number.isFinite(kdVal) ? kdVal.toFixed(3) : '';
+    const kdTag = document.getElementById('kdBasisTag');
+    if (kdTag) kdTag.textContent = (Number.isFinite(kdVal) && Math.abs(kdVal - kdDef) > 1e-6) ? 'Custom Kd' : 'API def.';
+    const inpVA = document.getElementById('inpVendorArea');
+    if (inpVA) {
+      const aMm2 = Number.isFinite(t.vendorActualAreaMm2) ? t.vendorActualAreaMm2 : 1840.6;
+      inpVA.value = isUSC() ? U.mm2ToIn2(aMm2).toFixed(4) : aMm2.toFixed(1);
+    }
+    const inpVM = document.getElementById('inpVendorModel');
+    if (inpVM) inpVM.value = t.vendorModel || '';
+
     document.getElementById('inpRuptureDisc').value = String(Boolean(t.ruptureDiscUpstream));
     state.autoKb = t.autoKb ?? true;
     state.manualKb = t.manualKb ?? 1.0;
     state.flowBasis = t.flowBasis || 'rated';
     document.getElementById('inpAutoKb').value = String(state.autoKb);
-    document.getElementById('inpManualKb').value = Number(state.manualKb).toFixed(2);
+    document.getElementById('inpManualKb').value = Number.isFinite(state.manualKb) ? Number(state.manualKb).toFixed(2) : '';
     document.getElementById('fgManualKb').style.display = state.autoKb ? 'none' : '';
     document.getElementById('inpHydFlowBasis').value = state.flowBasis;
 
@@ -639,7 +778,7 @@
     updateUnitAddonLabels();
   }
 
-  // Read DOM inputs back into canonical SI state.tag
+  // Read DOM inputs back into canonical SI state.tag (strict — preserves NaN for blank/invalid Step 2 fields)
   function readDomInputsToTag() {
     const t = state.tag;
     t.tagNumber = document.getElementById('ctxTagNumber').value.trim() || 'PSV-NEW';
@@ -648,51 +787,88 @@
     t.projectTitle = document.getElementById('ctxProject').value.trim();
     t.clientName = document.getElementById('ctxClient').value.trim();
     t.pidNumber = document.getElementById('ctxPid').value.trim();
+    syncCtxTitles();
 
-    t.mw = num('inpMw', 20.0);
-    t.k = num('inpK', 1.25);
-    t.z = num('inpZ', 0.90);
+    t.mw = readRawNum('inpMw');
+    t.k = readRawNum('inpK');
+    t.z = readRawNum('inpZ');
 
-    const rawRho = num('inpRhoLiq', 800);
-    t.rhoLiqKgM3 = isUSC() ? U.lbft3ToKgm3(rawRho) : rawRho;
+    const isLiqVol = t.fluidPhase === 'liquid' && t.liquidInputBasis === 'volumetric';
+    const rawRho = readRawNum('inpRhoLiq');
+    if (isLiqVol) {
+      t.rhoLiqKgM3 = Number.isFinite(rawRho) ? rawRho * 999.0 : NaN;
+    } else {
+      t.rhoLiqKgM3 = Number.isFinite(rawRho) ? (isUSC() ? U.lbft3ToKgm3(rawRho) : rawRho) : NaN;
+    }
 
-    t.viscCp = num('inpVisc', 0.015);
+    t.viscCp = readRawNum('inpVisc');
 
-    const rawSh = num('inpSteamSh', 0);
-    t.steamSuperheatC = isUSC() ? rawSh / 1.8 : rawSh;
+    const rawSh = readRawNum('inpSteamSh');
+    t.steamSuperheatC = Number.isFinite(rawSh) ? (isUSC() ? rawSh / 1.8 : rawSh) : NaN;
 
-    t.omegaParam = num('inpOmega', 0.65);
+    t.omegaParam = readRawNum('inpOmega');
     readTwoPhaseMethodFromDom(t);
 
-    const rawFlow = num('inpFlowRate', 1000);
-    t.flowRateKgHr = isUSC() ? U.lbHrToKgHr(rawFlow) : rawFlow;
+    const rawFlow = readRawNum('inpFlowRate');
+    if (isLiqVol) {
+      if (Number.isFinite(rawFlow) && Number.isFinite(t.rhoLiqKgM3) && t.rhoLiqKgM3 > 0) {
+        const qM3Hr = isUSC() ? U.gpmToM3Hr(rawFlow) : rawFlow;
+        t.flowRateKgHr = qM3Hr * t.rhoLiqKgM3;
+      } else {
+        t.flowRateKgHr = Number.isFinite(rawFlow) && rawFlow <= 0 ? rawFlow : NaN;
+      }
+    } else {
+      t.flowRateKgHr = Number.isFinite(rawFlow) ? (isUSC() ? U.lbHrToKgHr(rawFlow) : rawFlow) : NaN;
+    }
 
-    const rawTemp = num('inpRelievingTemp', 50);
-    t.relievingTempC = isUSC() ? U.fToC(rawTemp) : rawTemp;
+    const rawTemp = readRawNum('inpRelievingTemp');
+    t.relievingTempC = Number.isFinite(rawTemp) ? (isUSC() ? U.fToC(rawTemp) : rawTemp) : NaN;
 
-    const rawOpP = num('inpOpPressure', 10);
-    t.operatingPressureBarg = isUSC() ? U.psiToBar(rawOpP) : rawOpP;
+    const rawOpP = readRawNum('inpOpPressure');
+    t.operatingPressureBarg = Number.isFinite(rawOpP) ? (isUSC() ? U.psiToBar(rawOpP) : rawOpP) : NaN;
 
-    const rawSetP = num('inpSetPressure', 15);
-    t.setPressureBarg = isUSC() ? U.psiToBar(rawSetP) : rawSetP;
+    const rawSetP = readRawNum('inpSetPressure');
+    t.setPressureBarg = Number.isFinite(rawSetP) ? (isUSC() ? U.psiToBar(rawSetP) : rawSetP) : NaN;
     t.mawpBarg = t.setPressureBarg;
 
-    t.overpressurePct = num('inpOverpressurePct', 10);
+    const opSelVal = document.getElementById('inpOverpressurePct').value;
+    if (opSelVal === 'custom') {
+      t.overpressureMode = 'custom';
+      t.overpressurePct = readRawNum('inpCustomOverpressurePct');
+    } else {
+      t.overpressureMode = 'preset';
+      t.overpressurePct = Number(opSelVal);
+    }
 
-    const rawAtmP = num('inpAtmPressure', 1.01325);
-    t.atmPressureBara = isUSC() ? U.psiToBar(rawAtmP) : rawAtmP;
+    const rawAtmP = readRawNum('inpAtmPressure');
+    t.atmPressureBara = Number.isFinite(rawAtmP) ? (isUSC() ? U.psiToBar(rawAtmP) : rawAtmP) : NaN;
 
-    const rawSuperBack = num('inpSuperBack', 0);
-    t.superimposedBackBarg = isUSC() ? U.psiToBar(rawSuperBack) : rawSuperBack;
+    const rawSuperBack = readRawNum('inpSuperBack');
+    t.superimposedBackBarg = Number.isFinite(rawSuperBack) ? (isUSC() ? U.psiToBar(rawSuperBack) : rawSuperBack) : NaN;
 
-    const rawBuiltBack = num('inpBuiltUpBack', 0);
-    t.builtUpBackBarg = isUSC() ? U.psiToBar(rawBuiltBack) : rawBuiltBack;
+    const rawBuiltBack = readRawNum('inpBuiltUpBack');
+    t.builtUpBackBarg = Number.isFinite(rawBuiltBack) ? (isUSC() ? U.psiToBar(rawBuiltBack) : rawBuiltBack) : NaN;
+
+    const selBasis = document.getElementById('inpSizingBasis');
+    t.sizingBasis = selBasis ? selBasis.value : 'api526';
+    const rawKd = readRawNum('inpKdOverride');
+    const kdDef = E.defaultApiKd ? E.defaultApiKd(t.fluidPhase) : 0.975;
+    t.kdOverride = Number.isFinite(rawKd) ? (Math.abs(rawKd - kdDef) > 1e-6 ? rawKd : null) : rawKd;
+    const kdTag = document.getElementById('kdBasisTag');
+    if (kdTag) kdTag.textContent = (Number.isFinite(rawKd) && Math.abs(rawKd - kdDef) > 1e-6) ? 'Custom Kd' : 'API def.';
+
+    const rawVA = readRawNum('inpVendorArea');
+    t.vendorActualAreaMm2 = Number.isFinite(rawVA) ? (isUSC() ? U.in2ToMm2(rawVA) : rawVA) : NaN;
+    const inpVM = document.getElementById('inpVendorModel');
+    t.vendorModel = inpVM ? inpVM.value.trim() : '';
 
     t.ruptureDiscUpstream = document.getElementById('inpRuptureDisc').value === 'true';
     state.autoKb = document.getElementById('inpAutoKb').value === 'true';
-    state.manualKb = num('inpManualKb', 1.0);
+    state.manualKb = readRawNum('inpManualKb');
     t.autoKb = state.autoKb;
     t.manualKb = state.manualKb;
+
+    updateLiquidAndPhaseFieldChrome();
 
     // Hydraulics
     t.inletNps = document.getElementById('inpInletNps').value;
@@ -1115,7 +1291,7 @@
           </td>
           <td class="mono" style="font-weight:700;">${sc.credible ? fmtFlow(sc.reliefRateKgHr) : '0 kg/h'}</td>
           <td class="mono" style="font-weight:700;color:${sc.credible ? 'var(--accent-primary)' : 'var(--text-muted)'};">
-            ${sc.credible ? `${sc.reqAreaMm2.toFixed(1)} mm² → Orifice "${sc.orifice.letter}"` : '—'}
+            ${sc.credible ? (Number.isFinite(sc.reqAreaMm2) ? `${fmtArea(sc.reqAreaMm2)} → Orifice "${sc.orifice ? sc.orifice.letter : '—'}"` : 'INVALID') : '—'}
           </td>
           <td>
             <button type="button" class="btn btn-secondary btn-load-pid-scen" data-skey="${sc.scenarioKey}" style="padding:0.22rem 0.5rem;font-size:0.72rem;">
@@ -1319,7 +1495,33 @@
     `;
   }
 
+  function runLocalPidScreen() {
+    readDomInputsToPidSystem();
+    const pidEval = E.evaluatePidScenarioIdentification(state.pidSystem, state.tag);
+    const govAreaTxt = pidEval.governingScenario && Number.isFinite(pidEval.governingScenario.reqAreaMm2)
+      ? fmtArea(pidEval.governingScenario.reqAreaMm2) : '—';
+    const localResult = {
+      pidSummary: `Evaluated P&ID ${state.pidSystem.pidNumber || 'Boundary'} protecting ${state.pidSystem.equipmentTag || state.tag.equipmentProtected} (MAWP = ${fmtPressG(pidEval.mawpBarg)}). Identified ${pidEval.credibleCount} credible overpressure scenarios out of ${pidEval.scenarios.length} screened causes (100% local in-browser).`,
+      governingRecommendation: `${pidEval.governingScenario.scenarioName} governs with W = ${fmtFlow(pidEval.governingScenario.reliefRateKgHr)} and A_req = ${govAreaTxt} (API 526 Orifice "${pidEval.governingScenario.orifice.letter}").`,
+      scenarios: pidEval.scenarios,
+      engineeringNotes: [
+        `Upstream source pressure (${fmtPressG(state.pidSystem.upstreamMaxSourceBarg)}) vs MAWP (${fmtPressG(pidEval.mawpBarg)}) determines Blocked Outlet credibility per API 521 §4.4.2.`,
+        `Upstream CV (${state.pidSystem.cvTag || 'PCV'}, Cv=${state.pidSystem.cvRatedMaxCv}) fail-open evaluated per API 521 §4.4.8 / IEC 60534.`
+      ]
+    };
+    state.pidAiAnalysis = localResult;
+    renderPidAiAnalysisBanner(localResult, 'Local Deterministic API 521 §4 Engine (Offline — No Data Sent)');
+    renderPidScenarioIdentifier();
+    showToast('Completed local offline API 521 §4 P&ID scenario screening (zero data transmitted).', 'ok');
+  }
+
   async function analyzePidWithGemini() {
+    const consentCb = document.getElementById('chkPidAiConsent');
+    if (consentCb && !consentCb.checked) {
+      consentCb.focus();
+      showToast('Please check the P&ID privacy consent box before sending files/notes to Gemini AI, or click "Local Screen" for offline analysis.', 'error');
+      return;
+    }
     readDomInputsToPidSystem();
     const btn = document.getElementById('btnAnalyzePidGemini');
     const origText = btn ? btn.textContent : '🤖 Analyze P&ID with Gemini';
@@ -1388,9 +1590,11 @@
     const pidEval = E.evaluatePidScenarioIdentification(state.pidSystem, state.tag);
     if (!aiResult) {
       modeLabel = 'Built-in API 521 §4 P&ID Topology Engine';
+      const govAreaTxt = pidEval.governingScenario && Number.isFinite(pidEval.governingScenario.reqAreaMm2)
+        ? fmtArea(pidEval.governingScenario.reqAreaMm2) : '—';
       aiResult = {
         pidSummary: `Evaluated P&ID ${state.pidSystem.pidNumber || 'Boundary'} protecting ${state.pidSystem.equipmentTag || state.tag.equipmentProtected} (MAWP = ${fmtPressG(pidEval.mawpBarg)}). Identified ${pidEval.credibleCount} credible overpressure scenarios out of ${pidEval.scenarios.length} screened causes.`,
-        governingRecommendation: `${pidEval.governingScenario.scenarioName} governs with W = ${fmtFlow(pidEval.governingScenario.reliefRateKgHr)} and A_req = ${pidEval.governingScenario.reqAreaMm2.toFixed(1)} mm² (API 526 Orifice "${pidEval.governingScenario.orifice.letter}").`,
+        governingRecommendation: `${pidEval.governingScenario.scenarioName} governs with W = ${fmtFlow(pidEval.governingScenario.reliefRateKgHr)} and A_req = ${govAreaTxt} (API 526 Orifice "${pidEval.governingScenario.orifice.letter}").`,
         scenarios: pidEval.scenarios,
         engineeringNotes: [
           `Upstream source pressure (${fmtPressG(state.pidSystem.upstreamMaxSourceBarg)}) vs MAWP (${fmtPressG(pidEval.mawpBarg)}) determines Blocked Outlet credibility per API 521 §4.4.2.`,
@@ -1529,6 +1733,32 @@
     const stdEl = document.getElementById('activeScenarioStdBadge');
     const sc = state.tag.scenarios;
     const key = state.activeScenarioKey;
+    const usc = isUSC();
+    const dLen = (m, d = 2) => (usc ? U.mToFt(m).toFixed(d) : Number(m).toFixed(d));
+    const dMm = (mm, d = 2) => (usc ? U.mmToIn(mm).toFixed(3) : Number(mm).toFixed(d));
+    const dArea = (m2) => (usc ? (m2 * 10.7639104).toFixed(1) : Number(m2).toFixed(1));
+    const dTemp = (c) => (usc ? U.cToF(c).toFixed(1) : Number(c).toFixed(1));
+    const dTempDiff = (dc) => (usc ? (dc * 1.8).toFixed(1) : Number(dc).toFixed(1));
+    const dFlow = (kg) => (usc ? Math.round(U.kgHrToLbHr(kg)) : Math.round(kg));
+    const dPressG = (b) => (usc ? U.barToPsi(b).toFixed(1) : Number(b).toFixed(2));
+    const dDuty = (kw) => (usc ? U.kwToMmbtuHr(kw).toFixed(3) : Number(kw).toFixed(1));
+    const dLat = (kj) => (usc ? U.kjKgToBtuLb(kj).toFixed(1) : Number(kj).toFixed(1));
+    const dCp = (cp) => (usc ? U.kjKgKToBtuLbF(cp).toFixed(3) : Number(cp).toFixed(2));
+    const dAlpha = (a) => (usc ? (a / 1.8).toFixed(6) : Number(a));
+    const dVol = (m3) => (Number.isFinite(Number(m3)) && m3 !== null ? (usc ? (Number(m3) * 35.3146667).toFixed(2) : Number(m3).toFixed(2)) : '');
+    const dMass = (kg) => (usc ? Math.round(U.kgHrToLbHr(kg)) : Math.round(kg));
+    const uLen = usc ? 'ft' : 'm';
+    const uMm = usc ? 'in' : 'mm';
+    const uArea = usc ? 'ft²' : 'm²';
+    const uTemp = usc ? '°F' : '°C';
+    const uFlow = usc ? 'lb/hr' : 'kg/h';
+    const uPressG = usc ? 'psig' : 'barg';
+    const uDuty = usc ? 'MMBTU/hr' : 'kW';
+    const uLat = usc ? 'BTU/lb' : 'kJ/kg';
+    const uCp = usc ? 'BTU/(lb·°F)' : 'kJ/(kg·K)';
+    const uAlpha = usc ? '1/°F' : '1/°C';
+    const uVol = usc ? 'ft³' : 'm³';
+    const uMass = usc ? 'lb' : 'kg';
 
     if (key === 'fire_liquid') {
       const f = sc.fireLiquid;
@@ -1559,37 +1789,37 @@
           <div class="field-group">
             <label class="field-label"><span>Vessel Inside Diameter (D)</span><span class="field-sym">D</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scFireDiam" step="0.1" min="0.2" value="${f.diameterM}" />
-              <span class="unit-addon">m</span>
+              <input type="number" id="scFireDiam" step="0.1" min="0.2" value="${dLen(f.diameterM, 2)}" />
+              <span class="unit-addon">${uLen}</span>
             </div>
           </div>
           <div class="field-group">
             <label class="field-label"><span>Tangent-to-Tangent Length (L)</span><span class="field-sym">L</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scFireLen" step="0.5" min="0.5" value="${f.lengthM}" />
-              <span class="unit-addon">m</span>
+              <input type="number" id="scFireLen" step="0.5" min="0.5" value="${dLen(f.lengthM, 2)}" />
+              <span class="unit-addon">${uLen}</span>
             </div>
           </div>
           <div class="field-group">
             <label class="field-label"><span>Normal Liquid Level (NLL)</span><span class="field-sym">H_liq</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scFireNll" step="0.1" min="0.05" value="${f.nllM}" />
-              <span class="unit-addon">m</span>
+              <input type="number" id="scFireNll" step="0.1" min="0.05" value="${dLen(f.nllM, 2)}" />
+              <span class="unit-addon">${uLen}</span>
             </div>
           </div>
           <div class="field-group">
             <label class="field-label"><span>Vessel Bottom Above Grade</span><span class="field-sym">Z_bot</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scFireElev" step="0.1" min="0" value="${f.elevAboveGradeM}" />
-              <span class="unit-addon">m</span>
+              <input type="number" id="scFireElev" step="0.1" min="0" value="${dLen(f.elevAboveGradeM, 2)}" />
+              <span class="unit-addon">${uLen}</span>
             </div>
           </div>
           <div class="field-group">
             <label class="field-label"><span>Drainage &amp; Firefighting</span><span class="field-sym">C_fire</span></label>
             <div class="input-with-unit">
               <select id="scFireDrainage">
-                <option value="true" ${f.drainageAdequate ? 'selected' : ''}>Adequate (Q = 43,200·F·A^0.82)</option>
-                <option value="false" ${!f.drainageAdequate ? 'selected' : ''}>Inadequate (Q = 70,900·F·A^0.82)</option>
+                <option value="true" ${f.drainageAdequate ? 'selected' : ''}>Adequate (${usc ? '21,000' : '43,200'}·F·A^0.82)</option>
+                <option value="false" ${!f.drainageAdequate ? 'selected' : ''}>Inadequate (${usc ? '34,500' : '70,900'}·F·A^0.82)</option>
               </select>
             </div>
           </div>
@@ -1603,8 +1833,8 @@
           <div class="field-group" style="grid-column: span 2;">
             <label class="field-label"><span>Latent Heat of Vaporization at P₁ (λ)</span><span class="field-sym">λ</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scFireLatent" step="5" min="20" value="${f.latentHeatKjKg}" />
-              <span class="unit-addon">kJ/kg</span>
+              <input type="number" id="scFireLatent" step="5" min="10" value="${dLat(f.latentHeatKjKg)}" />
+              <span class="unit-addon">${uLat}</span>
             </div>
           </div>
         </div>
@@ -1619,22 +1849,22 @@
           <div class="field-group" style="grid-column: span 2;">
             <label class="field-label"><span>Total Exposed Vessel Surface Area</span><span class="field-sym">A'</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scGasArea" step="1" min="1" value="${fg.exposedAreaM2}" />
-              <span class="unit-addon">m²</span>
+              <input type="number" id="scGasArea" step="1" min="1" value="${dArea(fg.exposedAreaM2)}" />
+              <span class="unit-addon">${uArea}</span>
             </div>
           </div>
           <div class="field-group">
             <label class="field-label"><span>Normal Operating Gas Temp (T_n)</span><span class="field-sym">T_n</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scGasTemp" step="1" value="${fg.normalGasTempC}" />
-              <span class="unit-addon">°C</span>
+              <input type="number" id="scGasTemp" step="1" value="${dTemp(fg.normalGasTempC)}" />
+              <span class="unit-addon">${uTemp}</span>
             </div>
           </div>
           <div class="field-group">
             <label class="field-label"><span>Max Fire Wall Temperature (T_w)</span><span class="field-sym">T_w</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scGasWallTemp" step="5" value="${fg.maxWallTempC}" />
-              <span class="unit-addon">°C (CS=593)</span>
+              <input type="number" id="scGasWallTemp" step="5" value="${dTemp(fg.maxWallTempC)}" />
+              <span class="unit-addon">${usc ? '°F (CS=1100)' : '°C (CS=593)'}</span>
             </div>
           </div>
         </div>
@@ -1658,15 +1888,15 @@
           <div class="field-group">
             <label class="field-label"><span>Max Upstream Source Inflow</span><span class="field-sym">W_in,max</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scBlockedInflow" step="100" min="0" value="${b.maxInflowKgHr}" />
-              <span class="unit-addon">kg/h</span>
+              <input type="number" id="scBlockedInflow" step="100" min="0" value="${dFlow(b.maxInflowKgHr)}" />
+              <span class="unit-addon">${uFlow}</span>
             </div>
           </div>
           <div class="field-group">
             <label class="field-label"><span>Credited Outflow (if any)</span><span class="field-sym">W_credit</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scBlockedCredit" step="100" min="0" value="${b.creditedOutflowKgHr}" />
-              <span class="unit-addon">kg/h</span>
+              <input type="number" id="scBlockedCredit" step="100" min="0" value="${dFlow(b.creditedOutflowKgHr)}" />
+              <span class="unit-addon">${uFlow}</span>
             </div>
           </div>
         </div>
@@ -1703,15 +1933,15 @@
           <div class="field-group">
             <label class="field-label"><span>Upstream Header Pressure</span><span class="field-sym">P_up</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scCvUpPress" step="0.5" min="1" value="${c.upstreamPressBarg}" />
-              <span class="unit-addon">barg</span>
+              <input type="number" id="scCvUpPress" step="0.5" min="1" value="${dPressG(c.upstreamPressBarg)}" />
+              <span class="unit-addon">${uPressG}</span>
             </div>
           </div>
           <div class="field-group" style="grid-column: span 2;">
             <label class="field-label"><span>Normal Downstream Flow Credit (API 521)</span><span class="field-sym">W_norm</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scCvCredit" step="100" min="0" value="${c.normalFlowCreditKgHr}" />
-              <span class="unit-addon">kg/h</span>
+              <input type="number" id="scCvCredit" step="100" min="0" value="${dFlow(c.normalFlowCreditKgHr)}" />
+              <span class="unit-addon">${uFlow}</span>
             </div>
           </div>
           <div class="field-group">
@@ -1739,22 +1969,22 @@
           <div class="field-group">
             <label class="field-label"><span>Heat Input / Exchanger Duty (Q)</span><span class="field-sym">Q</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scThHeatKw" step="10" min="1" value="${th.heatInputKw}" />
-              <span class="unit-addon">kW</span>
+              <input type="number" id="scThHeatKw" step="any" min="0.01" value="${dDuty(th.heatInputKw)}" />
+              <span class="unit-addon">${uDuty}</span>
             </div>
           </div>
           <div class="field-group">
             <label class="field-label"><span>Cubic Thermal Expansion (α_v)</span><span class="field-sym">α_v</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scThAlpha" step="0.0001" min="0.0001" value="${th.alphaVPerC}" />
-              <span class="unit-addon">1/°C</span>
+              <input type="number" id="scThAlpha" step="0.00005" min="0.00005" value="${dAlpha(th.alphaVPerC)}" />
+              <span class="unit-addon">${uAlpha}</span>
             </div>
           </div>
           <div class="field-group" style="grid-column: span 2;">
             <label class="field-label"><span>Liquid Specific Heat Capacity (Cp)</span><span class="field-sym">Cp</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scThCp" step="0.05" min="0.5" value="${th.cpLiqKjKgK}" />
-              <span class="unit-addon">kJ/(kg·K)</span>
+              <input type="number" id="scThCp" step="0.01" min="0.1" value="${dCp(th.cpLiqKjKgK)}" />
+              <span class="unit-addon">${uCp}</span>
             </div>
           </div>
         </div>
@@ -1777,15 +2007,15 @@
           <div class="field-group">
             <label class="field-label"><span>Single Exchanger Tube ID</span><span class="field-sym">d_tube</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scTrTubeId" step="0.5" min="4" value="${tr.tubeIdMm}" />
-              <span class="unit-addon">mm</span>
+              <input type="number" id="scTrTubeId" step="any" min="0.1" value="${dMm(tr.tubeIdMm, 1)}" />
+              <span class="unit-addon">${uMm}</span>
             </div>
           </div>
           <div class="field-group" style="grid-column: span 2;">
             <label class="field-label"><span>HP Side Design / Operating Pressure</span><span class="field-sym">P_HP</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scTrHpPress" step="1" min="5" value="${tr.hpPressureBarg}" />
-              <span class="unit-addon">barg</span>
+              <input type="number" id="scTrHpPress" step="1" min="1" value="${dPressG(tr.hpPressureBarg)}" />
+              <span class="unit-addon">${uPressG}</span>
             </div>
           </div>
         </div>
@@ -1817,8 +2047,8 @@
           <div class="field-group">
             <label class="field-label"><span>Normal Operating Heat Duty</span><span class="field-sym">Q_norm</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scAbnNormKw" step="50" min="10" value="${ah.normalDutyKw}" />
-              <span class="unit-addon">kW</span>
+              <input type="number" id="scAbnNormKw" step="any" min="0.1" value="${dDuty(ah.normalDutyKw)}" />
+              <span class="unit-addon">${uDuty}</span>
             </div>
           </div>
           <div class="field-group">
@@ -1831,15 +2061,15 @@
           <div class="field-group">
             <label class="field-label"><span>Credited Condenser Duty</span><span class="field-sym">Q_cond</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scAbnCondCredit" step="50" min="0" value="${ah.condenserCreditKw || 0}" />
-              <span class="unit-addon">kW</span>
+              <input type="number" id="scAbnCondCredit" step="any" min="0" value="${dDuty(ah.condenserCreditKw || 0)}" />
+              <span class="unit-addon">${uDuty}</span>
             </div>
           </div>
           <div class="field-group">
             <label class="field-label"><span>Latent Heat at Relieving P₁ (λ)</span><span class="field-sym">λ</span></label>
             <div class="input-with-unit">
-              <input type="number" id="scAbnLatent" step="5" min="20" value="${ah.latentHeatKjKg}" />
-              <span class="unit-addon">kJ/kg</span>
+              <input type="number" id="scAbnLatent" step="5" min="10" value="${dLat(ah.latentHeatKjKg)}" />
+              <span class="unit-addon">${uLat}</span>
             </div>
           </div>
         </div>
@@ -1849,7 +2079,6 @@
       const g = sc.gasBlowby;
       titleEl.textContent = '1H. Gas Blow-by — HP → LP Level Control Valve Fail-Open';
       stdEl.textContent = 'API 521 Table 1 / IEC 60534-2-1';
-      const nf = (v) => (Number.isFinite(Number(v)) && v !== null ? v : '');
       container.innerHTML = `
         <div class="form-grid-2">
           <div class="field-group">
@@ -1862,11 +2091,11 @@
           </div>
           <div class="field-group">
             <label class="field-label"><span>HP Vessel Operating Pressure</span><span class="field-sym">P_HP</span></label>
-            <div class="input-with-unit"><input type="number" id="scGbHpPress" step="0.5" min="1" value="${g.hpPressBarg}" /><span class="unit-addon">barg</span></div>
+            <div class="input-with-unit"><input type="number" id="scGbHpPress" step="0.5" min="1" value="${dPressG(g.hpPressBarg)}" /><span class="unit-addon">${uPressG}</span></div>
           </div>
           <div class="field-group">
             <label class="field-label"><span>HP Gas Temperature</span><span class="field-sym">T_gas</span></label>
-            <div class="input-with-unit"><input type="number" id="scGbTemp" step="1" value="${g.gasTempC}" /><span class="unit-addon">°C</span></div>
+            <div class="input-with-unit"><input type="number" id="scGbTemp" step="1" value="${dTemp(g.gasTempC)}" /><span class="unit-addon">${uTemp}</span></div>
           </div>
           <div class="field-group">
             <label class="field-label"><span>Valve Style (typical x_T)</span><span class="field-sym">x_T</span></label>
@@ -1874,15 +2103,15 @@
           </div>
           <div class="field-group">
             <label class="field-label"><span>Normal LP Outflow Credit</span><span class="field-sym">W_out</span></label>
-            <div class="input-with-unit"><input type="number" id="scGbCredit" step="100" min="0" value="${g.normalOutflowCreditKgHr}" /><span class="unit-addon">kg/h</span></div>
+            <div class="input-with-unit"><input type="number" id="scGbCredit" step="100" min="0" value="${dFlow(g.normalOutflowCreditKgHr)}" /><span class="unit-addon">${uFlow}</span></div>
           </div>
           <div class="field-group">
             <label class="field-label"><span>HP Liquid Inventory Above LLL (optional)</span><span class="field-sym">V_liq</span></label>
-            <div class="input-with-unit"><input type="number" id="scGbInv" step="0.1" min="0" value="${nf(g.hpLiquidInventoryM3)}" placeholder="optional" /><span class="unit-addon">m³</span></div>
+            <div class="input-with-unit"><input type="number" id="scGbInv" step="0.1" min="0" value="${dVol(g.hpLiquidInventoryM3)}" placeholder="optional" /><span class="unit-addon">${uVol}</span></div>
           </div>
           <div class="field-group">
             <label class="field-label"><span>HP Liquid Inflow (optional)</span><span class="field-sym">W_in,liq</span></label>
-            <div class="input-with-unit"><input type="number" id="scGbInflow" step="100" min="0" value="${nf(g.hpLiquidInflowKgHr)}" placeholder="optional" /><span class="unit-addon">kg/h</span></div>
+            <div class="input-with-unit"><input type="number" id="scGbInflow" step="100" min="0" value="${Number.isFinite(Number(g.hpLiquidInflowKgHr)) && g.hpLiquidInflowKgHr !== null ? dFlow(g.hpLiquidInflowKgHr) : ''}" placeholder="optional" /><span class="unit-addon">${uFlow}</span></div>
           </div>
         </div>
         <p style="font-size:0.74rem;color:var(--text-muted);margin-top:0.6rem;">Gas MW, Z, k and liquid density are taken from the Step 2 fluid inputs. LP relieving pressure = 1.10 × set + atm. The time-to-lose-seal estimate uses the fully open valve liquid capacity minus liquid inflow.</p>
@@ -1900,23 +2129,23 @@
           </div>
           <div class="field-group">
             <label class="field-label"><span>Fire Heat Input to Fluid</span><span class="field-sym">Q</span></label>
-            <div class="input-with-unit"><input type="number" id="scScfQ" step="50" min="1" value="${f.fireHeatKw}" /><span class="unit-addon">kW</span></div>
+            <div class="input-with-unit"><input type="number" id="scScfQ" step="any" min="0.1" value="${dDuty(f.fireHeatKw)}" /><span class="unit-addon">${uDuty}</span></div>
           </div>
           <div class="field-group">
             <label class="field-label"><span>Fluid Temperature at Start of Fire</span><span class="field-sym">T₀</span></label>
-            <div class="input-with-unit"><input type="number" id="scScfT0" step="1" value="${f.startTempC}" /><span class="unit-addon">°C</span></div>
+            <div class="input-with-unit"><input type="number" id="scScfT0" step="1" value="${dTemp(f.startTempC)}" /><span class="unit-addon">${uTemp}</span></div>
           </div>
           <div class="field-group">
             <label class="field-label"><span>Max Wall / Fluid Temperature</span><span class="field-sym">T_max</span></label>
-            <div class="input-with-unit"><input type="number" id="scScfTmax" step="5" value="${f.tMaxC}" /><span class="unit-addon">°C</span></div>
+            <div class="input-with-unit"><input type="number" id="scScfTmax" step="5" value="${dTemp(f.tMaxC)}" /><span class="unit-addon">${uTemp}</span></div>
           </div>
           <div class="field-group">
             <label class="field-label"><span>Temperature Step</span><span class="field-sym">ΔT</span></label>
-            <div class="input-with-unit"><input type="number" id="scScfDt" step="1" min="1" max="50" value="${f.dT_C}" /><span class="unit-addon">°C</span></div>
+            <div class="input-with-unit"><input type="number" id="scScfDt" step="1" min="1" max="100" value="${dTempDiff(f.dT_C)}" /><span class="unit-addon">${uTemp}</span></div>
           </div>
           <div class="field-group" style="grid-column: span 2;">
             <label class="field-label"><span>Fluid Inventory (for time-to-step estimate)</span><span class="field-sym">m</span></label>
-            <div class="input-with-unit"><input type="number" id="scScfMass" step="100" min="0" value="${f.fluidMassKg}" /><span class="unit-addon">kg</span></div>
+            <div class="input-with-unit"><input type="number" id="scScfMass" step="100" min="0" value="${dMass(f.fluidMassKg)}" /><span class="unit-addon">${uMass}</span></div>
           </div>
         </div>
         <p style="font-size:0.74rem;color:var(--text-muted);margin-top:0.6rem;">Above the critical pressure there is no boiling, so the latent-heat basis does not apply. At each temperature step the relief rate is W = Q·β_T / C_p with β_T = (1/v)(∂v/∂T)_P and C_p from the Peng-Robinson EOS at the relieving pressure P₁ = 1.21 × set + atm; the step that needs the largest orifice governs. The composition is read live from Step 7 → Fluid Properties (Peng-Robinson).</p>
@@ -1940,33 +2169,31 @@
             </select></div>
           </div>
           <div class="field-group"><label class="field-label"><span>Reboiler Duty (normal)</span><span class="field-sym">Q_reb</span></label>
-            <div class="input-with-unit"><input type="number" id="scCuQreb" step="50" min="0" value="${cu.reboilerDutyKw}" /><span class="unit-addon">kW</span></div></div>
+            <div class="input-with-unit"><input type="number" id="scCuQreb" step="any" min="0" value="${dDuty(cu.reboilerDutyKw)}" /><span class="unit-addon">${uDuty}</span></div></div>
           <div class="field-group"><label class="field-label"><span>Condenser Duty (normal)</span><span class="field-sym">Q_cond</span></label>
-            <div class="input-with-unit"><input type="number" id="scCuQcond" step="50" min="0" value="${cu.condenserDutyKw}" /><span class="unit-addon">kW</span></div></div>
+            <div class="input-with-unit"><input type="number" id="scCuQcond" step="any" min="0" value="${dDuty(cu.condenserDutyKw)}" /><span class="unit-addon">${uDuty}</span></div></div>
           <div class="field-group"><label class="field-label"><span>Pumparound Duty</span><span class="field-sym">Q_pa</span></label>
-            <div class="input-with-unit"><input type="number" id="scCuQpa" step="50" min="0" value="${cu.pumparoundDutyKw}" /><span class="unit-addon">kW</span></div></div>
+            <div class="input-with-unit"><input type="number" id="scCuQpa" step="any" min="0" value="${dDuty(cu.pumparoundDutyKw)}" /><span class="unit-addon">${uDuty}</span></div></div>
           <div class="field-group"><label class="field-label"><span>Feed Preheat Duty</span><span class="field-sym">Q_feed</span></label>
-            <div class="input-with-unit"><input type="number" id="scCuQfeed" step="50" min="0" value="${cu.feedPreheatDutyKw}" /><span class="unit-addon">kW</span></div></div>
+            <div class="input-with-unit"><input type="number" id="scCuQfeed" step="any" min="0" value="${dDuty(cu.feedPreheatDutyKw)}" /><span class="unit-addon">${uDuty}</span></div></div>
           <div class="field-group"><label class="field-label"><span>Product Cooler Duty (heat leaving)</span><span class="field-sym">Q_prod</span></label>
-            <div class="input-with-unit"><input type="number" id="scCuQprod" step="50" min="0" value="${cu.productCoolerDutyKw}" /><span class="unit-addon">kW</span></div></div>
+            <div class="input-with-unit"><input type="number" id="scCuQprod" step="any" min="0" value="${dDuty(cu.productCoolerDutyKw)}" /><span class="unit-addon">${uDuty}</span></div></div>
           <div class="field-group"><label class="field-label"><span>Overhead Latent Heat at P₁</span><span class="field-sym">λ_top</span></label>
-            <div class="input-with-unit"><input type="number" id="scCuLambda" step="5" min="20" value="${cu.topLatentHeatKjKg}" /><span class="unit-addon">kJ/kg</span></div></div>
+            <div class="input-with-unit"><input type="number" id="scCuLambda" step="5" min="10" value="${dLat(cu.topLatentHeatKjKg)}" /><span class="unit-addon">${uLat}</span></div></div>
           <div class="field-group"><label class="field-label"><span>Reflux Rate</span><span class="field-sym">L_R</span></label>
-            <div class="input-with-unit"><input type="number" id="scCuReflux" step="100" min="0" value="${cu.refluxRateKgHr}" /><span class="unit-addon">kg/h</span></div></div>
+            <div class="input-with-unit"><input type="number" id="scCuReflux" step="100" min="0" value="${dFlow(cu.refluxRateKgHr)}" /><span class="unit-addon">${uFlow}</span></div></div>
           <div class="field-group"><label class="field-label"><span>Net Overhead Product</span><span class="field-sym">D</span></label>
-            <div class="input-with-unit"><input type="number" id="scCuDist" step="100" min="0" value="${cu.netOverheadKgHr}" /><span class="unit-addon">kg/h</span></div></div>
+            <div class="input-with-unit"><input type="number" id="scCuDist" step="100" min="0" value="${dFlow(cu.netOverheadKgHr)}" /><span class="unit-addon">${uFlow}</span></div></div>
           <div class="field-group"><label class="field-label"><span>Reboiler Surge Factor (control failure)</span><span class="field-sym">F_surge</span></label>
             <div class="input-with-unit"><input type="number" id="scCuSurge" step="0.05" min="1" max="4" value="${cu.reboilerSurgeFactor}" /><span class="unit-addon">× Q_reb</span></div></div>
           <div class="field-group"><label style="display:flex;align-items:center;gap:0.5rem;font-size:0.8rem;cursor:pointer;margin-top:1.4rem;"><input type="checkbox" id="scCuPinch" ${cu.reboilerPinchCredit ? 'checked' : ''} /> <span>Credit reboiler pinch at relieving T</span></label></div>
           <div class="field-group"><label class="field-label"><span>Heating Medium Temperature</span><span class="field-sym">T_med</span></label>
-            <div class="input-with-unit"><input type="number" id="scCuTmed" step="1" value="${cu.heatingMediumTempC}" /><span class="unit-addon">°C</span></div></div>
+            <div class="input-with-unit"><input type="number" id="scCuTmed" step="1" value="${dTemp(cu.heatingMediumTempC)}" /><span class="unit-addon">${uTemp}</span></div></div>
           <div class="field-group"><label class="field-label"><span>Bottoms T normal / relieving</span><span class="field-sym">T_b</span></label>
-            <div class="input-with-unit" style="gap:0.3rem;"><input type="number" id="scCuTbn" step="1" value="${cu.normalBottomTempC}" /><input type="number" id="scCuTbr" step="1" value="${cu.relievingBottomTempC}" /><span class="unit-addon">°C</span></div></div>
+            <div class="input-with-unit" style="gap:0.3rem;"><input type="number" id="scCuTbn" step="1" value="${dTemp(cu.normalBottomTempC)}" /><input type="number" id="scCuTbr" step="1" value="${dTemp(cu.relievingBottomTempC)}" /><span class="unit-addon">${uTemp}</span></div></div>
         </div>
       `;
     }
-
-    container.insertAdjacentHTML('afterbegin', '<p style="font-size:0.72rem;color:var(--text-muted);margin-bottom:0.6rem;">Scenario inputs are entered in SI units; results follow the selected unit system.</p>');
 
     // Bind input listeners inside scenario form
     container.querySelectorAll('input, select').forEach(el => {
@@ -1980,65 +2207,88 @@
   function readScenarioFormToState() {
     const sc = state.tag.scenarios;
     const key = state.activeScenarioKey;
+    const usc = isUSC();
+    const toM = (v) => (usc ? U.ftToM(v) : v);
+    const toMm = (v) => (usc ? U.inToMm(v) : v);
+    const toM2 = (v) => (usc ? v / 10.7639104 : v);
+    const toC = (v) => (usc ? U.fToC(v) : v);
+    const toDc = (v) => (usc ? v / 1.8 : v);
+    const toKgHr = (v) => (usc ? U.lbHrToKgHr(v) : v);
+    const toBar = (v) => (usc ? U.psiToBar(v) : v);
+    const toKw = (v) => (usc ? U.mmbtuHrToKw(v) : v);
+    const toKjKg = (v) => (usc ? U.btuLbToKjKg(v) : v);
+    const toCp = (v) => (usc ? U.btuLbFToKjKgK(v) : v);
+    const toAlpha = (v) => (usc ? v * 1.8 : v);
+    const toM3 = (v) => (v === null ? null : (usc ? v / 35.3146667 : v));
+    const toKg = (v) => (usc ? U.lbHrToKgHr(v) : v);
+
     if (key === 'fire_liquid') {
       sc.fireLiquid.orientation = document.getElementById('scFireOrientation').value;
       sc.fireLiquid.headType = document.getElementById('scFireHeadType').value;
-      sc.fireLiquid.diameterM = num('scFireDiam', 2.0);
-      sc.fireLiquid.lengthM = num('scFireLen', 6.0);
-      sc.fireLiquid.nllM = num('scFireNll', 1.2);
-      sc.fireLiquid.elevAboveGradeM = num('scFireElev', 1.5);
+      sc.fireLiquid.diameterM = toM(num('scFireDiam', usc ? 6.56 : 2.0));
+      sc.fireLiquid.lengthM = toM(num('scFireLen', usc ? 19.69 : 6.0));
+      sc.fireLiquid.nllM = toM(num('scFireNll', usc ? 3.94 : 1.2));
+      sc.fireLiquid.elevAboveGradeM = toM(num('scFireElev', usc ? 4.92 : 1.5));
       sc.fireLiquid.drainageAdequate = document.getElementById('scFireDrainage').value === 'true';
       sc.fireLiquid.envFactorF = num('scFireFactorF', 1.0);
-      sc.fireLiquid.latentHeatKjKg = num('scFireLatent', 300);
+      sc.fireLiquid.latentHeatKjKg = toKjKg(num('scFireLatent', usc ? 129 : 300));
     } else if (key === 'fire_gas') {
-      sc.fireGas.exposedAreaM2 = num('scGasArea', 40);
-      sc.fireGas.normalGasTempC = num('scGasTemp', 60);
-      sc.fireGas.maxWallTempC = num('scGasWallTemp', 593);
+      sc.fireGas.exposedAreaM2 = toM2(num('scGasArea', usc ? 430 : 40));
+      sc.fireGas.normalGasTempC = toC(num('scGasTemp', usc ? 140 : 60));
+      sc.fireGas.maxWallTempC = toC(num('scGasWallTemp', usc ? 1100 : 593));
     } else if (key === 'blocked_outlet') {
       sc.blockedOutlet.sourceType = document.getElementById('scBlockedType').value;
-      sc.blockedOutlet.maxInflowKgHr = num('scBlockedInflow', 10000);
-      sc.blockedOutlet.creditedOutflowKgHr = num('scBlockedCredit', 0);
+      sc.blockedOutlet.maxInflowKgHr = toKgHr(num('scBlockedInflow', usc ? 22046 : 10000));
+      sc.blockedOutlet.creditedOutflowKgHr = toKgHr(num('scBlockedCredit', 0));
     } else if (key === 'cv_failure') {
       sc.cvFailure.fluidPhase = document.getElementById('scCvPhase').value;
       sc.cvFailure.ratedCv = num('scCvRated', 50);
       sc.cvFailure.bypassCv = num('scCvBypass', 0);
-      sc.cvFailure.upstreamPressBarg = num('scCvUpPress', 35);
-      sc.cvFailure.normalFlowCreditKgHr = num('scCvCredit', 0);
+      sc.cvFailure.upstreamPressBarg = toBar(num('scCvUpPress', usc ? 507 : 35));
+      sc.cvFailure.normalFlowCreditKgHr = toKgHr(num('scCvCredit', 0));
     } else if (key === 'thermal_expansion') {
-      sc.thermalExpansion.heatInputKw = num('scThHeatKw', 250);
-      sc.thermalExpansion.alphaVPerC = num('scThAlpha', 0.0008);
-      sc.thermalExpansion.cpLiqKjKgK = num('scThCp', 2.4);
+      sc.thermalExpansion.heatInputKw = toKw(num('scThHeatKw', usc ? 0.85 : 250));
+      sc.thermalExpansion.alphaVPerC = toAlpha(num('scThAlpha', usc ? 0.00044 : 0.0008));
+      sc.thermalExpansion.cpLiqKjKgK = toCp(num('scThCp', usc ? 0.57 : 2.4));
     } else if (key === 'tube_rupture') {
       sc.tubeRupture.hpFluidPhase = document.getElementById('scTrPhase').value;
-      sc.tubeRupture.tubeIdMm = num('scTrTubeId', 15.7);
-      sc.tubeRupture.hpPressureBarg = num('scTrHpPress', 50);
+      sc.tubeRupture.tubeIdMm = toMm(num('scTrTubeId', usc ? 0.618 : 15.7));
+      sc.tubeRupture.hpPressureBarg = toBar(num('scTrHpPress', usc ? 725 : 50));
     } else if (key === 'abnormal_heat') {
       if (!sc.abnormalHeat) sc.abnormalHeat = {};
       sc.abnormalHeat.heatSourceType = document.getElementById('scAbnType').value;
-      sc.abnormalHeat.normalDutyKw = num('scAbnNormKw', 950);
+      sc.abnormalHeat.normalDutyKw = toKw(num('scAbnNormKw', usc ? 3.24 : 950));
       sc.abnormalHeat.abnormalSurgeFactor = num('scAbnSurge', 1.5);
-      sc.abnormalHeat.condenserCreditKw = num('scAbnCondCredit', 0);
-      sc.abnormalHeat.latentHeatKjKg = num('scAbnLatent', 320);
+      sc.abnormalHeat.condenserCreditKw = toKw(num('scAbnCondCredit', 0));
+      sc.abnormalHeat.latentHeatKjKg = toKjKg(num('scAbnLatent', usc ? 138 : 320));
     } else if (key === 'gas_blowby') {
       ensureExtScenarioDefaults(sc);
       const g = sc.gasBlowby;
-      g.levelValveCv = num('scGbCv', 60); g.bypassCv = num('scGbBypass', 0); g.hpPressBarg = num('scGbHpPress', 42); g.gasTempC = num('scGbTemp', 45);
-      g.valveType = document.getElementById('scGbValveType').value; g.normalOutflowCreditKgHr = num('scGbCredit', 0);
-      g.hpLiquidInventoryM3 = num('scGbInv', null); g.hpLiquidInflowKgHr = num('scGbInflow', null);
+      g.levelValveCv = num('scGbCv', 60); g.bypassCv = num('scGbBypass', 0);
+      g.hpPressBarg = toBar(num('scGbHpPress', usc ? 609 : 42)); g.gasTempC = toC(num('scGbTemp', usc ? 113 : 45));
+      g.valveType = document.getElementById('scGbValveType').value; g.normalOutflowCreditKgHr = toKgHr(num('scGbCredit', 0));
+      const rawInv = num('scGbInv', null);
+      g.hpLiquidInventoryM3 = rawInv === null ? null : toM3(rawInv);
+      const rawInf = num('scGbInflow', null);
+      g.hpLiquidInflowKgHr = rawInf === null ? null : toKgHr(rawInf);
     } else if (key === 'fire_supercritical') {
       ensureExtScenarioDefaults(sc);
       const f = sc.fireSupercritical;
       f.enabled = !!document.getElementById('scScfEnabled').checked;
-      f.fireHeatKw = num('scScfQ', 1500); f.startTempC = num('scScfT0', 40); f.tMaxC = num('scScfTmax', 593); f.dT_C = num('scScfDt', 10); f.fluidMassKg = num('scScfMass', 5000);
+      f.fireHeatKw = toKw(num('scScfQ', usc ? 5.12 : 1500)); f.startTempC = toC(num('scScfT0', usc ? 104 : 40));
+      f.tMaxC = toC(num('scScfTmax', usc ? 1100 : 593)); f.dT_C = toDc(num('scScfDt', usc ? 18 : 10));
+      f.fluidMassKg = toKg(num('scScfMass', usc ? 11023 : 5000));
     } else if (key === 'column_unbalanced') {
       ensureExtScenarioDefaults(sc);
       const cu = sc.columnUnbalanced;
       cu.upset = document.getElementById('scCuUpset').value;
-      cu.reboilerDutyKw = num('scCuQreb', 2000); cu.condenserDutyKw = num('scCuQcond', 1900); cu.pumparoundDutyKw = num('scCuQpa', 0);
-      cu.feedPreheatDutyKw = num('scCuQfeed', 0); cu.productCoolerDutyKw = num('scCuQprod', 0); cu.topLatentHeatKjKg = num('scCuLambda', 300);
-      cu.refluxRateKgHr = num('scCuReflux', 0); cu.netOverheadKgHr = num('scCuDist', 0); cu.reboilerSurgeFactor = num('scCuSurge', 1.0);
-      cu.reboilerPinchCredit = !!document.getElementById('scCuPinch').checked;
-      cu.heatingMediumTempC = num('scCuTmed', 180); cu.normalBottomTempC = num('scCuTbn', 120); cu.relievingBottomTempC = num('scCuTbr', 128);
+      cu.reboilerDutyKw = toKw(num('scCuQreb', usc ? 6.82 : 2000)); cu.condenserDutyKw = toKw(num('scCuQcond', usc ? 6.48 : 1900));
+      cu.pumparoundDutyKw = toKw(num('scCuQpa', 0)); cu.feedPreheatDutyKw = toKw(num('scCuQfeed', 0));
+      cu.productCoolerDutyKw = toKw(num('scCuQprod', 0)); cu.topLatentHeatKjKg = toKjKg(num('scCuLambda', usc ? 129 : 300));
+      cu.refluxRateKgHr = toKgHr(num('scCuReflux', 0)); cu.netOverheadKgHr = toKgHr(num('scCuDist', 0));
+      cu.reboilerSurgeFactor = num('scCuSurge', 1.0); cu.reboilerPinchCredit = !!document.getElementById('scCuPinch').checked;
+      cu.heatingMediumTempC = toC(num('scCuTmed', usc ? 356 : 180));
+      cu.normalBottomTempC = toC(num('scCuTbn', usc ? 248 : 120)); cu.relievingBottomTempC = toC(num('scCuTbr', usc ? 262 : 128));
     }
     if (key === 'fire_liquid') readSwellFormToState(sc);
     if (key === 'cv_failure') {
@@ -2063,6 +2313,10 @@
   function renderCvEstimatorHtml(c) {
     const ce = c.cvEstimate || {};
     const sizes = [0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 10, 12];
+    const usc = isUSC();
+    const flowVal = usc ? Math.round(U.kgHrToLbHr(ce.normalFlowKgHr || 12000)) : Math.round(ce.normalFlowKgHr || 12000);
+    const p1Val = usc ? U.barToPsi(ce.normalInletBara || 43).toFixed(1) : Number(ce.normalInletBara || 43).toFixed(2);
+    const p2Val = usc ? U.barToPsi(ce.normalOutletBara || 20).toFixed(1) : Number(ce.normalOutletBara || 20).toFixed(2);
     return `
       <div style="margin-top:0.8rem;border:1px solid var(--border-subtle);border-radius:var(--radius-sm);padding:0.7rem 0.8rem;background:var(--bg-elevated);">
         <div class="form-section-title" style="margin-top:0;">Estimate Rated Cv (when vendor data is not yet available)</div>
@@ -2081,11 +2335,11 @@
           </div>
           <div class="field-group" data-cvest="normal_flow">
             <label class="field-label"><span>Normal Flow</span><span class="field-sym">W_n</span></label>
-            <div class="input-with-unit"><input type="number" id="scCvEstFlow" step="100" min="1" value="${ce.normalFlowKgHr}" /><span class="unit-addon">kg/h</span></div>
+            <div class="input-with-unit"><input type="number" id="scCvEstFlow" step="100" min="1" value="${flowVal}" /><span class="unit-addon">${usc ? 'lb/hr' : 'kg/h'}</span></div>
           </div>
           <div class="field-group" data-cvest="normal_flow">
             <label class="field-label"><span>Normal Inlet / Outlet Pressure</span><span class="field-sym">P₁ / P₂</span></label>
-            <div class="input-with-unit" style="gap:0.3rem;"><input type="number" id="scCvEstP1" step="0.5" min="0.1" value="${ce.normalInletBara}" /><input type="number" id="scCvEstP2" step="0.5" min="0.1" value="${ce.normalOutletBara}" /><span class="unit-addon">bara</span></div>
+            <div class="input-with-unit" style="gap:0.3rem;"><input type="number" id="scCvEstP1" step="0.5" min="0.1" value="${p1Val}" /><input type="number" id="scCvEstP2" step="0.5" min="0.1" value="${p2Val}" /><span class="unit-addon">${usc ? 'psia' : 'bara'}</span></div>
           </div>
           <div class="field-group" data-cvest="normal_flow">
             <label class="field-label"><span>Normal Opening</span><span class="field-sym">%</span></label>
@@ -2107,8 +2361,15 @@
   function readCvEstimatorToState(c) {
     if (!document.getElementById('scCvEstMethod')) return;
     const ce = c.cvEstimate;
+    const usc = isUSC();
     ce.method = document.getElementById('scCvEstMethod').value;
-    ce.sizeNps = num('scCvEstSize', 3); ce.normalFlowKgHr = num('scCvEstFlow', 12000); ce.normalInletBara = num('scCvEstP1', 43); ce.normalOutletBara = num('scCvEstP2', 20);
+    ce.sizeNps = num('scCvEstSize', 3);
+    const rawF = num('scCvEstFlow', usc ? 26455 : 12000);
+    ce.normalFlowKgHr = usc ? U.lbHrToKgHr(rawF) : rawF;
+    const rawP1 = num('scCvEstP1', usc ? 624 : 43);
+    const rawP2 = num('scCvEstP2', usc ? 290 : 20);
+    ce.normalInletBara = usc ? U.psiToBar(rawP1) : rawP1;
+    ce.normalOutletBara = usc ? U.psiToBar(rawP2) : rawP2;
     ce.normalOpeningPct = num('scCvEstOpen', 60); ce.characteristic = document.getElementById('scCvEstChar').value; ce.rangeability = num('scCvEstR', 50);
   }
 
@@ -2172,7 +2433,12 @@
   function renderSwellFormHtml(sc) {
     ensureExtScenarioDefaults(sc);
     const sw = sc.swell;
-    const nz = Number.isFinite(Number(sw.nozzleElevM)) && sw.nozzleElevM !== null ? sw.nozzleElevM : '';
+    const usc = isUSC();
+    const nz = Number.isFinite(Number(sw.nozzleElevM)) && sw.nozzleElevM !== null
+      ? (usc ? U.mToFt(Number(sw.nozzleElevM)).toFixed(2) : Number(sw.nozzleElevM).toFixed(2))
+      : '';
+    const rhoVal = usc ? U.kgm3ToLbft3(sw.rhoVapKgM3).toFixed(3) : Number(sw.rhoVapKgM3).toFixed(2);
+    const sigVal = usc ? (Number(sw.surfaceTensionNm) * 1000).toFixed(1) : Number(sw.surfaceTensionNm);
     return `
       <div style="margin-top:0.8rem;border:1px solid var(--border-subtle);border-radius:var(--radius-sm);padding:0.7rem 0.8rem;background:var(--bg-elevated);">
         <div class="form-section-title" style="margin-top:0;">Level Swell & Entrainment Check (DIERS drift-flux)</div>
@@ -2183,20 +2449,26 @@
           <div class="field-group"><label class="field-label"><span>Fluid Type</span><span class="field-sym">foam</span></label>
             <div class="input-with-unit"><select id="scSwFluid"><option value="nonfoamy" ${sw.fluidType === 'nonfoamy' ? 'selected' : ''}>Non-foamy</option><option value="foamy" ${sw.fluidType === 'foamy' ? 'selected' : ''}>Foamy (homogeneous venting)</option></select></div></div>
           <div class="field-group"><label class="field-label"><span>Vapour Density at P₁</span><span class="field-sym">ρ_v</span></label>
-            <div class="input-with-unit"><input type="number" id="scSwRhoV" step="0.5" min="0.05" value="${sw.rhoVapKgM3}" /><span class="unit-addon">kg/m³</span></div></div>
+            <div class="input-with-unit"><input type="number" id="scSwRhoV" step="any" min="0.01" value="${rhoVal}" /><span class="unit-addon">${usc ? 'lb/ft³' : 'kg/m³'}</span></div></div>
           <div class="field-group"><label class="field-label"><span>Surface Tension</span><span class="field-sym">σ</span></label>
-            <div class="input-with-unit"><input type="number" id="scSwSigma" step="0.001" min="0.001" value="${sw.surfaceTensionNm}" /><span class="unit-addon">N/m</span></div></div>
+            <div class="input-with-unit"><input type="number" id="scSwSigma" step="any" min="0.001" value="${sigVal}" /><span class="unit-addon">${usc ? 'dyn/cm' : 'N/m'}</span></div></div>
           <div class="field-group"><label class="field-label"><span>Relief Nozzle Elevation (blank = top)</span><span class="field-sym">Z_noz</span></label>
-            <div class="input-with-unit"><input type="number" id="scSwNoz" step="0.1" min="0" value="${nz}" placeholder="top tangent" /><span class="unit-addon">m</span></div></div>
+            <div class="input-with-unit"><input type="number" id="scSwNoz" step="0.1" min="0" value="${nz}" placeholder="top tangent" /><span class="unit-addon">${usc ? 'ft' : 'm'}</span></div></div>
         </div>
       </div>`;
   }
   function readSwellFormToState(sc) {
     if (!document.getElementById('scSwEnabled')) return;
     const sw = sc.swell;
+    const usc = isUSC();
     sw.enabled = !!document.getElementById('scSwEnabled').checked;
     sw.regime = document.getElementById('scSwRegime').value; sw.fluidType = document.getElementById('scSwFluid').value;
-    sw.rhoVapKgM3 = num('scSwRhoV', 12); sw.surfaceTensionNm = num('scSwSigma', 0.012); sw.nozzleElevM = num('scSwNoz', null);
+    const rawRv = num('scSwRhoV', usc ? 0.75 : 12);
+    sw.rhoVapKgM3 = usc ? U.lbft3ToKgm3(rawRv) : rawRv;
+    const rawSig = num('scSwSigma', usc ? 12 : 0.012);
+    sw.surfaceTensionNm = usc ? rawSig / 1000 : rawSig;
+    const rawNz = num('scSwNoz', null);
+    sw.nozzleElevM = rawNz === null ? null : (usc ? U.ftToM(rawNz) : rawNz);
   }
   /** DIERS swell result for the active fire case (or null). */
   function calcSwellForFire(t, fireLiq) {
@@ -2864,6 +3136,25 @@
 
   function renderSizingOutputs(sizing) {
     const valid = sizing.isValid !== false && Number.isFinite(sizing.reqAreaMm2);
+    const isDpInvalid = sizing.invalidCode === 'DP_NON_POSITIVE';
+    const invalidShort = isDpInvalid ? 'INVALID (ΔP ≤ 0)' : 'INVALID INPUT';
+    const invalidSub = isDpInvalid ? 'ΔP = P₁ − P₂ ≤ 0' : (sizing.invalidReason || 'Check highlighted inputs');
+
+    // Highlight invalid Step 2 inputs cleanly (zero silent coercion)
+    const step2FieldIds = [
+      'inpMw', 'inpK', 'inpZ', 'inpRhoLiq', 'inpVisc', 'inpSteamSh', 'inpOmega',
+      'inpFlowRate', 'inpRelievingTemp', 'inpOpPressure', 'inpSetPressure',
+      'inpOverpressurePct', 'inpCustomOverpressurePct', 'inpAtmPressure',
+      'inpSuperBack', 'inpBuiltUpBack', 'inpKdOverride', 'inpManualKb', 'inpVendorArea'
+    ];
+    const invalidFields = new Set((sizing.validationErrors || []).map(e => e.field));
+    if (invalidFields.has('inpOverpressurePct')) invalidFields.add('inpCustomOverpressurePct');
+    if (isDpInvalid) { invalidFields.add('inpSuperBack'); invalidFields.add('inpBuiltUpBack'); }
+    step2FieldIds.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle('input-invalid', invalidFields.has(id));
+    });
+
     renderHdiCompare(sizing);
     const omegaNote = document.getElementById('omegaSourceNote');
     if (omegaNote) {
@@ -2873,7 +3164,7 @@
     }
     // Top Ribbon
     document.getElementById('ribbonReqArea').textContent = !valid
-      ? 'INVALID (ΔP ≤ 0)'
+      ? invalidShort
       : (isUSC() ? `${sizing.reqAreaIn2.toFixed(3)} in²` : `${sizing.reqAreaMm2.toFixed(1)} mm²`);
     document.getElementById('ribbonOrificeLetter').textContent = !valid
       ? 'INVALID'
@@ -2893,50 +3184,69 @@
     regimeBadge.textContent = sizing.flowRegime;
     regimeBadge.className = `status-badge ${valid ? 'status-pass' : 'status-fail'}`;
     document.getElementById('resOrificeLetter').textContent = sizing.selectedOrifice.letter;
+    document.getElementById('resOrificeLetter').classList.toggle('is-invalid', !valid);
+    const gaugeEl = document.getElementById('orificeRadialGaugeContainer');
+    if (gaugeEl) gaugeEl.style.display = valid ? '' : 'none';
     document.getElementById('resOrificeFlange').textContent = valid
-      ? `Flange: ${sizing.selectedOrifice.inletOutFlange}`
-      : 'Rejected — ΔP ≤ 0';
+      ? (sizing.selectedOrifice.isVendorRated ? 'Vendor Certified Actual Area' : `Flange: ${sizing.selectedOrifice.inletOutFlange}`)
+      : (isDpInvalid ? 'Rejected — ΔP ≤ 0' : 'Rejected — Invalid Input');
     document.getElementById('resOrificeUtilization').textContent = valid
       ? `Utilization: ${sizing.selectedOrifice.utilizationPct.toFixed(1)}% (Margin: ${sizing.selectedOrifice.marginPct.toFixed(1)}%)`
-      : 'Reduce P₂ or increase P_set';
+      : (isDpInvalid ? 'Reduce P₂ or increase P_set' : 'Fix highlighted input field(s)');
 
     document.getElementById('resReqAreaPrimary').textContent = !valid
       ? 'INVALID'
       : (isUSC() ? `${sizing.reqAreaIn2.toFixed(4)} in²` : `${sizing.reqAreaMm2.toFixed(1)} mm²`);
     document.getElementById('resReqAreaSecondary').textContent = !valid
-      ? 'ΔP = P₁ − P₂ ≤ 0'
+      ? invalidSub
       : (isUSC() ? `${sizing.reqAreaMm2.toFixed(1)} mm²` : `${sizing.reqAreaIn2.toFixed(4)} in²`);
 
     document.getElementById('resSelAreaPrimary').textContent = !valid
       ? '—'
       : (isUSC() ? `${sizing.selectedOrifice.areaIn2.toFixed(3)} in²` : `${sizing.selectedOrifice.areaMm2.toFixed(1)} mm²`);
     document.getElementById('resSelAreaSecondary').textContent = !valid
-      ? 'No valid API 526 selection'
-      : `API 526 Orifice ${sizing.selectedOrifice.letter} (d=${sizing.selectedOrifice.dOrificeMm} mm)`;
+      ? 'No valid orifice selection'
+      : (sizing.selectedOrifice.isVendorRated
+        ? `Vendor Actual Area (d_eq=${sizing.selectedOrifice.dOrificeMm} mm)`
+        : `API 526 Orifice ${sizing.selectedOrifice.letter} (d=${sizing.selectedOrifice.dOrificeMm} mm)`);
 
-    document.getElementById('resP1Primary').textContent = fmtPressA(sizing.P1_bara);
+    document.getElementById('resP1Primary').textContent = Number.isFinite(sizing.P1_bara) && sizing.P1_bara > 0 ? fmtPressA(sizing.P1_bara) : '—';
     document.getElementById('resP1Secondary').textContent = sizing.Pcf_bara > 0
       ? `P_cf = ${fmtPressA(sizing.Pcf_bara)} (OP ${sizing.overpressurePct}%)`
       : (sizing.fluidPhase === 'steam' && Number.isFinite(sizing.Tsat_C)
         ? `T_sat = ${fmtTemp(sizing.Tsat_C)} (OP ${sizing.overpressurePct}%)`
-        : `Overpressure = ${sizing.overpressurePct}%`);
+        : `Overpressure = ${Number.isFinite(sizing.overpressurePct) ? sizing.overpressurePct : '—'}%`);
 
-    document.getElementById('resP2Primary').textContent = fmtPressG(sizing.P_backBarg);
-    document.getElementById('resP2Secondary').textContent = `${sizing.backpressurePctOfSet.toFixed(1)}% of P_set (P₂/P₁ = ${sizing.absBackpressureRatio.toFixed(3)})`;
+    document.getElementById('resP2Primary').textContent = Number.isFinite(sizing.P_backBarg) ? fmtPressG(sizing.P_backBarg) : '—';
+    document.getElementById('resP2Secondary').textContent = Number.isFinite(sizing.backpressurePctOfSet)
+      ? `${sizing.backpressurePctOfSet.toFixed(1)}% of P_set (P₂/P₁ = ${sizing.absBackpressureRatio.toFixed(3)})`
+      : '—';
 
-    document.getElementById('resFactorsMain').textContent = `Kd=${sizing.Kd.toFixed(3)} · Kb=${sizing.Kb.toFixed(3)}`;
-    document.getElementById('resFactorsSub').textContent = sizing.fluidPhase === 'liquid'
-      ? `Kc=${sizing.Kc.toFixed(2)} · Kv=${Number.isFinite(sizing.Kv) ? sizing.Kv.toFixed(4) : '—'}`
-      : (sizing.fluidPhase === 'steam'
-        ? `Kn=${sizing.Kn.toFixed(3)} · Ksh=${sizing.Ksh.toFixed(3)} (API 520 T9)`
-        : `Kc=${sizing.Kc.toFixed(2)} · C_SI=${sizing.C_SI.toFixed(4)}`);
+    document.getElementById('resFactorsMain').textContent = `Kd=${sizing.Kd.toFixed(3)}${sizing.kdIsCustom ? '*' : ''} · Kb=${sizing.Kb.toFixed(3)}`;
+    let factorsSub = '';
+    if (sizing.fluidPhase === 'liquid') {
+      factorsSub = `Kc=${sizing.Kc.toFixed(2)} · Kv=${Number.isFinite(sizing.Kv) ? sizing.Kv.toFixed(4) : '—'}`;
+    } else if (sizing.fluidPhase === 'steam') {
+      factorsSub = `Kn=${sizing.Kn.toFixed(3)} · Ksh=${sizing.Ksh.toFixed(3)} (API 520 T9)`;
+    } else if (sizing.fluidPhase === 'twophase') {
+      const wTxt = Number.isFinite(sizing.omegaUsed) ? sizing.omegaUsed.toFixed(2) : '—';
+      const gTxt = Number.isFinite(sizing.G_star) ? sizing.G_star.toFixed(3) : '—';
+      factorsSub = `Kc=${sizing.Kc.toFixed(2)} · ω=${wTxt} · G*=${gTxt}`;
+    } else if (sizing.F2 > 0) {
+      factorsSub = `Kc=${sizing.Kc.toFixed(2)} · F₂=${sizing.F2.toFixed(4)} (Subcrit.)`;
+    } else {
+      factorsSub = isUSC()
+        ? `Kc=${sizing.Kc.toFixed(2)} · C=${sizing.C_USC.toFixed(1)}`
+        : `Kc=${sizing.Kc.toFixed(2)} · C_SI=${sizing.C_SI.toFixed(5)}`;
+    }
+    document.getElementById('resFactorsSub').textContent = factorsSub;
 
     document.getElementById('resRatedCapPrimary').textContent = valid ? fmtFlow(sizing.ratedCapacityKgHr) : '—';
     document.getElementById('resRatedCapSecondary').textContent = !valid
-      ? 'Invalid differential pressure'
+      ? (isDpInvalid ? 'Invalid differential pressure' : 'Invalid sizing inputs')
       : (isUSC()
-        ? `${Math.round(sizing.ratedCapacityKgHr).toLocaleString()} kg/h (Rated)`
-        : `${Math.round(sizing.ratedCapacityLbHr).toLocaleString()} lb/hr (Rated)`);
+        ? `${Math.round(sizing.ratedCapacityKgHr).toLocaleString()} kg/h (${sizing.selectedOrifice.isVendorRated ? 'Vendor Rated' : 'API Rated'})`
+        : `${Math.round(sizing.ratedCapacityLbHr).toLocaleString()} lb/hr (${sizing.selectedOrifice.isVendorRated ? 'Vendor Rated' : 'API Rated'})`);
 
     // Equation Trace Method Badge
     const methodMap = {
@@ -2945,20 +3255,23 @@
       steam: 'API 520 Pt I §5.7 Steam Napier + Table 9 Ksh',
       twophase: 'API 520 Pt I Annex C Leung Omega (ω)'
     };
-    document.getElementById('eqTraceMethodBadge').textContent = methodMap[sizing.fluidPhase] || 'API 520 Part I';
+    document.getElementById('eqTraceMethodBadge').textContent =
+      `${methodMap[sizing.fluidPhase] || 'API 520 Part I'} · ${isUSC() ? 'USC' : 'SI'}${sizing.sizingBasis === 'vendor' ? ' · Vendor-Rated' : ''}`;
 
     // Whitebox Equation Cards
     const stepsContainer = document.getElementById('sizingEquationSteps');
     const finalSelectionCard = valid ? `
       <div class="eq-step-card" style="border-left-color:var(--pass-dot);">
-        <div class="eq-step-header">Final API 526 Standard Orifice Selection</div>
-        <div class="eq-symbolic">Select smallest standard API 526 orifice with A_sel ≥ A_req (${sizing.reqAreaMm2.toFixed(1)} mm² / ${sizing.reqAreaIn2.toFixed(4)} in²)</div>
-        <div class="eq-substitution">Selected Orifice "${sizing.selectedOrifice.letter}" → A_sel = ${sizing.selectedOrifice.areaMm2.toFixed(1)} mm² (${sizing.selectedOrifice.areaIn2.toFixed(3)} in²), Flange = ${sizing.selectedOrifice.inletOutFlange}</div>
-        <div class="eq-result">⇒ Orifice ${sizing.selectedOrifice.letter} Selected (${sizing.selectedOrifice.utilizationPct.toFixed(1)}% Utilization, W_rated = ${fmtFlow(sizing.ratedCapacityKgHr)})</div>
+        <div class="eq-step-header">${sizing.selectedOrifice.isVendorRated ? 'Final Vendor-Rated Actual Area Verification' : 'Final API 526 Standard Orifice Selection'}</div>
+        <div class="eq-symbolic">${sizing.selectedOrifice.isVendorRated
+          ? `Compare required area A_req (${fmtArea(sizing.reqAreaMm2)}) against vendor-certified actual area A_act (${fmtArea(sizing.selectedOrifice.areaMm2)})`
+          : `Select smallest standard API 526 orifice with A_sel ≥ A_req (${fmtArea(sizing.reqAreaMm2)})`}</div>
+        <div class="eq-substitution">Selected "${escapeHtml(sizing.selectedOrifice.letter)}" → A_sel = ${fmtArea(sizing.selectedOrifice.areaMm2)}, ${escapeHtml(sizing.selectedOrifice.inletOutFlange)}</div>
+        <div class="eq-result">⇒ ${escapeHtml(sizing.selectedOrifice.letter)} Selected (${sizing.selectedOrifice.utilizationPct.toFixed(1)}% Utilization, W_rated = ${fmtFlow(sizing.ratedCapacityKgHr)})</div>
       </div>` : `
       <div class="eq-step-card" style="border-left-color:var(--fail-dot);">
-        <div class="eq-step-header">Orifice Selection Blocked — Invalid Process Condition</div>
-        <div class="eq-symbolic">${escapeHtml(sizing.invalidReason || 'Relieving pressure P₁ must exceed total backpressure P₂.')}</div>
+        <div class="eq-step-header">Orifice Selection Blocked — ${isDpInvalid ? 'Invalid Differential Pressure' : 'Invalid Process / Fluid Input'}</div>
+        <div class="eq-symbolic">${escapeHtml(sizing.invalidReason || 'Correct highlighted inputs to compute a valid orifice area.')}</div>
         <div class="eq-result">⇒ NO ORIFICE SELECTED (INVALID)</div>
       </div>`;
     stepsContainer.innerHTML = sizing.steps.map(s => `
@@ -3174,8 +3487,8 @@
           <rect x="24" y="${Math.max(4, reqY - 16).toFixed(1)}" width="148" height="15" rx="2" fill="#fef2f2" stroke="#fca5a5" />
           <text x="30" y="${Math.max(15, reqY - 5).toFixed(1)}" font-size="9.5" font-weight="700" fill="#991b1b" font-family="JetBrains Mono">A_req = ${sizing.reqAreaMm2.toFixed(0)} mm² (${sizing.reqAreaIn2.toFixed(2)} in²)</text>
         ` : `
-          <rect x="65" y="68" width="250" height="24" rx="4" fill="#fef2f2" stroke="#fca5a5" />
-          <text x="190" y="84" text-anchor="middle" font-size="10" font-weight="800" fill="#991b1b" font-family="JetBrains Mono">INVALID SIZING — ΔP ≤ 0 (P₂ ≥ P₁)</text>
+          <rect x="45" y="68" width="290" height="24" rx="4" fill="#fef2f2" stroke="#fca5a5" />
+          <text x="190" y="84" text-anchor="middle" font-size="9.5" font-weight="800" fill="#991b1b" font-family="JetBrains Mono">${sizing.invalidCode === 'DP_NON_POSITIVE' ? 'INVALID SIZING — ΔP ≤ 0 (P₂ ≥ P₁)' : 'INVALID INPUT — CHECK HIGHLIGHTED FIELDS'}</text>
         `}
       </svg>
     `;
@@ -3183,35 +3496,42 @@
 
   function renderPressureLadderSvg(sizing) {
     const container = document.getElementById('pressureLadderContainer');
-    const P_max = Math.max(1, sizing.P1_bara * 1.12);
+    const atm = Number.isFinite(state.tag.atmPressureBara) && state.tag.atmPressureBara > 0 ? state.tag.atmPressureBara : 1.01325;
+    const p1 = Number.isFinite(sizing.P1_bara) ? Math.max(0, sizing.P1_bara) : 0;
+    const pSet = Number.isFinite(sizing.P_setBarg) ? Math.max(0, sizing.P_setBarg) : 0;
+    const pOp = Number.isFinite(state.tag.operatingPressureBarg) ? Math.max(0, state.tag.operatingPressureBarg) : 0;
+    const p2 = Number.isFinite(sizing.P2_bara) ? Math.max(0, sizing.P2_bara) : 0;
+    const opExceedsSet = Number.isFinite(state.tag.operatingPressureBarg) && Number.isFinite(sizing.P_setBarg) && pOp >= pSet && pSet > 0;
+
+    const P_max = Math.max(1, p1 * 1.12, p2 * 1.12, (pOp + atm) * 1.12);
     const yScale = (pBara) => 170 - Math.min(145, Math.max(10, (pBara / P_max) * 145));
 
-    const yP1 = yScale(sizing.P1_bara);
-    const yPset = yScale(sizing.P_setBarg + state.tag.atmPressureBara);
-    const yPop = yScale(state.tag.operatingPressureBarg + state.tag.atmPressureBara);
+    const yP1 = yScale(p1);
+    const yPset = yScale(pSet + atm);
+    const yPop = yScale(pOp + atm);
     const yPcf = sizing.Pcf_bara > 0 ? yScale(sizing.Pcf_bara) : null;
-    const yP2 = yScale(sizing.P2_bara);
+    const yP2 = yScale(p2);
 
     container.innerHTML = `
       <svg viewBox="0 0 380 195" width="100%" height="195" role="img" aria-label="Pressure Relationship Ladder">
         <!-- Left Column: Upstream Vessel Pressures -->
-        <line x1="40" y1="${yP1}" x2="175" y2="${yP1}" stroke="#dc2626" stroke-width="2.5" />
-        <text x="42" y="${yP1 - 5}" font-size="10" font-weight="700" fill="#dc2626" font-family="JetBrains Mono">P₁ Relieving: ${fmtPressA(sizing.P1_bara)}</text>
+        <line x1="40" y1="${yP1.toFixed(1)}" x2="175" y2="${yP1.toFixed(1)}" stroke="#dc2626" stroke-width="2.5" />
+        <text x="42" y="${(yP1 - 5).toFixed(1)}" font-size="10" font-weight="700" fill="#dc2626" font-family="JetBrains Mono">P₁ Relieving: ${fmtPressA(p1)}</text>
 
-        <line x1="40" y1="${yPset}" x2="175" y2="${yPset}" stroke="#d97706" stroke-width="2" />
-        <text x="42" y="${yPset - 5}" font-size="10" font-weight="700" fill="#d97706" font-family="JetBrains Mono">P_set / MAWP: ${fmtPressG(sizing.P_setBarg)}</text>
+        <line x1="40" y1="${yPset.toFixed(1)}" x2="175" y2="${yPset.toFixed(1)}" stroke="#d97706" stroke-width="2" />
+        <text x="42" y="${(yPset - 5).toFixed(1)}" font-size="10" font-weight="700" fill="#d97706" font-family="JetBrains Mono">P_set / MAWP: ${fmtPressG(pSet)}</text>
 
-        <line x1="40" y1="${yPop}" x2="175" y2="${yPop}" stroke="#0284c7" stroke-width="2" />
-        <text x="42" y="${yPop + 13}" font-size="10" font-weight="600" fill="#0284c7" font-family="JetBrains Mono">P_op Normal: ${fmtPressG(state.tag.operatingPressureBarg)}</text>
+        <line x1="40" y1="${yPop.toFixed(1)}" x2="175" y2="${yPop.toFixed(1)}" stroke="${opExceedsSet ? '#dc2626' : '#0284c7'}" stroke-width="2" ${opExceedsSet ? 'stroke-dasharray="4,2"' : ''} />
+        <text x="42" y="${(yPop + 13).toFixed(1)}" font-size="10" font-weight="600" fill="${opExceedsSet ? '#dc2626' : '#0284c7'}" font-family="JetBrains Mono">P_op: ${fmtPressG(pOp)}${opExceedsSet ? ' (≥ P_set!)' : ''}</text>
 
         <!-- Right Column: Nozzle Choking & Backpressure -->
         ${yPcf !== null ? `
-          <line x1="205" y1="${yPcf}" x2="355" y2="${yPcf}" stroke="#059669" stroke-width="2" stroke-dasharray="4,3" />
-          <text x="207" y="${yPcf - 5}" font-size="10" font-weight="700" fill="#059669" font-family="JetBrains Mono">P_cf Choke: ${fmtPressA(sizing.Pcf_bara)}</text>
+          <line x1="205" y1="${yPcf.toFixed(1)}" x2="355" y2="${yPcf.toFixed(1)}" stroke="#059669" stroke-width="2" stroke-dasharray="4,3" />
+          <text x="207" y="${(yPcf - 5).toFixed(1)}" font-size="10" font-weight="700" fill="#059669" font-family="JetBrains Mono">P_cf Choke: ${fmtPressA(sizing.Pcf_bara)}</text>
         ` : ''}
 
-        <line x1="205" y1="${yP2}" x2="355" y2="${yP2}" stroke="#475569" stroke-width="2.5" />
-        <text x="207" y="${yP2 + 14}" font-size="10" font-weight="700" fill="#334155" font-family="JetBrains Mono">P₂ Backpress: ${fmtPressA(sizing.P2_bara)}</text>
+        <line x1="205" y1="${yP2.toFixed(1)}" x2="355" y2="${yP2.toFixed(1)}" stroke="${p2 >= p1 ? '#dc2626' : '#475569'}" stroke-width="2.5" />
+        <text x="207" y="${(yP2 + 14).toFixed(1)}" font-size="10" font-weight="700" fill="${p2 >= p1 ? '#dc2626' : '#334155'}" font-family="JetBrains Mono">P₂ Backpress: ${fmtPressA(p2)}</text>
 
         <!-- Center Divider -->
         <line x1="190" y1="20" x2="190" y2="175" stroke="#cbd5e1" stroke-width="1.5" />
@@ -4603,26 +4923,42 @@
     `;
   }
 
+  function ipdsDisclaimerFooterHtml(todayStr) {
+    const ver = E.APP_VERSION || '2.4.0';
+    const disc = E.ENGINEERING_DISCLAIMER || 'Preliminary engineering sizing only. Verify against current API / ASME / IEC standards and vendor-certified data.';
+    return `
+      <div class="ipds-disclaimer-box">
+        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:0.4rem;margin-bottom:3px;font-weight:800;color:#0f172a;">
+          <span>ENGINEERING DISCLAIMER — PRELIMINARY SIZING ONLY</span>
+          <span class="mono">Generated by PSVCalc Pro v${escapeHtml(ver)} · ${escapeHtml(todayStr)}</span>
+        </div>
+        <div>${escapeHtml(disc)}</div>
+      </div>`;
+  }
+
   function renderIpdsDatasheet(t, scenariosBundle, sizing, hyd, pumpRes, vesselRes) {
     const sheet = document.getElementById('ipdsPrintableSheet');
     const todayStr = new Date().toISOString().slice(0, 10);
+    const ver = E.APP_VERSION || '2.4.0';
+    const discHtml = ipdsDisclaimerFooterHtml(todayStr);
 
     if (state.ipdsMode === 'cv') {
-      sheet.innerHTML = renderCvIpdsDatasheet(todayStr);
+      sheet.innerHTML = renderCvIpdsDatasheet(todayStr) + discHtml;
       return;
     }
 
     if (state.ipdsMode === 'pump' && pumpRes) {
-      sheet.innerHTML = renderPumpIpdsDatasheet(state.pumpLoop, pumpRes, todayStr);
+      sheet.innerHTML = renderPumpIpdsDatasheet(state.pumpLoop, pumpRes, todayStr) + discHtml;
       return;
     }
 
     if (state.ipdsMode === 'vessel' && vesselRes) {
-      sheet.innerHTML = renderVesselIpdsDatasheet(state.vessel, vesselRes, todayStr);
+      sheet.innerHTML = renderVesselIpdsDatasheet(state.vessel, vesselRes, todayStr) + discHtml;
       return;
     }
 
     const gov = scenariosBundle.governing;
+    const safeFx = (v, d = 2) => (Number.isFinite(Number(v)) ? Number(v).toFixed(d) : '—');
 
     sheet.innerHTML = `
       <table class="ipds-header-table">
@@ -4630,6 +4966,7 @@
           <td rowspan="3" style="width:24%;background:#0f172a;color:#ffffff;text-align:center;">
             <div style="font-family:var(--font-mono);font-size:1.15rem;font-weight:800;letter-spacing:0.04em;">INSTRUMENT PROCESS DATASHEET (IPDS)</div>
             <div style="font-size:0.72rem;color:#94a3b8;margin-top:4px;">PRESSURE RELIEF VALVE (API 520 / 521 / 526)</div>
+            <div style="font-size:0.65rem;color:#38bdf8;margin-top:3px;" class="mono">PSVCalc Pro v${escapeHtml(ver)}</div>
           </td>
           <td style="width:38%;"><strong>PROJECT:</strong> ${escapeHtml(t.projectTitle)}</td>
           <td style="width:20%;"><strong>TAG NO.:</strong> <span class="mono" style="font-weight:800;color:#0369a1;">${escapeHtml(t.tagNumber)}</span></td>
@@ -4637,8 +4974,8 @@
         </tr>
         <tr>
           <td><strong>CLIENT / STD:</strong> ${escapeHtml(t.clientName)}</td>
-          <td><strong>ORIFICE:</strong> <span class="mono" style="font-weight:800;">API 526 "${sizing.selectedOrifice.letter}"</span></td>
-          <td><strong>REV:</strong> <span class="mono">0 (Issued for Design)</span></td>
+          <td><strong>ORIFICE:</strong> <span class="mono" style="font-weight:800;">${sizing.selectedOrifice.isVendorRated ? 'Vendor ' : 'API 526 '}"${escapeHtml(sizing.selectedOrifice.letter)}"</span></td>
+          <td><strong>REV:</strong> <span class="mono">0 (Preliminary)</span></td>
         </tr>
         <tr>
           <td><strong>SERVICE:</strong> ${escapeHtml(t.service)}</td>
@@ -4658,8 +4995,8 @@
         </tr>
         <tr>
           <td class="ipds-line-no">3</td>
-          <td><strong>Design Code / Sizing Standard</strong></td>
-          <td>ASME Sec. VIII Div.1 / API 520 Pt I &amp; II</td>
+          <td><strong>Design Code / Sizing Basis</strong></td>
+          <td>${sizing.sizingBasis === 'vendor' ? 'Vendor-Rated Actual Area (ASME)' : 'ASME VIII / API 520 Pt I Effective'}</td>
           <td class="ipds-line-no">4</td>
           <td><strong>Valve Design Type</strong></td>
           <td style="text-transform:capitalize;font-weight:700;">${t.valveType === 'bellows' ? 'Balanced Bellows' : (t.valveType === 'pilot' ? 'Pilot-Operated' : 'Conventional Spring-Loaded')}</td>
@@ -4670,7 +5007,7 @@
           <td class="mono">${t.ruptureDiscUpstream ? 'Yes (Kc = 0.90)' : 'No (Kc = 1.00)'}</td>
           <td class="ipds-line-no">6</td>
           <td><strong>Barometric Atmospheric Pressure</strong></td>
-          <td class="mono">${fmtPressA(t.atmPressureBara, 3)}</td>
+          <td class="mono">${Number.isFinite(t.atmPressureBara) ? fmtPressA(t.atmPressureBara, 3) : '—'}</td>
         </tr>
       </table>
 
@@ -4682,56 +5019,56 @@
           <td style="width:18%;text-transform:uppercase;font-weight:700;">${t.fluidPhase}</td>
           <td class="ipds-line-no">8</td>
           <td style="width:32%;"><strong>Required Relief Mass Flow Rate (W_req)</strong></td>
-          <td class="mono" style="width:18%;font-weight:700;">${fmtFlow(sizing.W_kgHr)}</td>
+          <td class="mono" style="width:18%;font-weight:700;">${Number.isFinite(sizing.W_kgHr) && sizing.W_kgHr > 0 ? fmtFlow(sizing.W_kgHr) : 'INVALID'}</td>
         </tr>
         <tr>
           <td class="ipds-line-no">9</td>
           <td><strong>Normal Operating Pressure / Set Pressure (P_set)</strong></td>
-          <td class="mono">${fmtPressG(t.operatingPressureBarg)} / <strong>${fmtPressG(sizing.P_setBarg)}</strong></td>
+          <td class="mono">${Number.isFinite(t.operatingPressureBarg) ? fmtPressG(t.operatingPressureBarg) : '—'} / <strong>${Number.isFinite(sizing.P_setBarg) && sizing.P_setBarg > 0 ? fmtPressG(sizing.P_setBarg) : 'INVALID'}</strong></td>
           <td class="ipds-line-no">10</td>
           <td><strong>Allowed Overpressure % / Relieving Pressure (P₁)</strong></td>
-          <td class="mono">${sizing.overpressurePct.toFixed(0)}% / <strong>${fmtPressA(sizing.P1_bara)}</strong></td>
+          <td class="mono">${safeFx(sizing.overpressurePct, 1)}% / <strong>${Number.isFinite(sizing.P1_bara) ? fmtPressA(sizing.P1_bara) : '—'}</strong></td>
         </tr>
         <tr>
           <td class="ipds-line-no">11</td>
           <td><strong>Superimposed / Built-Up / Total Backpressure</strong></td>
-          <td class="mono">${fmtPressG(t.superimposedBackBarg)} / ${fmtPressG(hyd.outlet.builtUpBackBarg)} / <strong>${fmtPressG(hyd.outlet.totalBackBarg)} (${hyd.outlet.totalBackPctOfSet.toFixed(1)}%)</strong></td>
+          <td class="mono">${Number.isFinite(t.superimposedBackBarg) ? fmtPressG(t.superimposedBackBarg) : '—'} / ${fmtPressG(hyd.outlet.builtUpBackBarg)} / <strong>${fmtPressG(hyd.outlet.totalBackBarg)} (${hyd.outlet.totalBackPctOfSet.toFixed(1)}%)</strong></td>
           <td class="ipds-line-no">12</td>
           <td><strong>Relieving Temperature (T₁)</strong></td>
-          <td class="mono">${fmtTemp(sizing.T1_C)} (${sizing.T1_K.toFixed(2)} K)</td>
+          <td class="mono">${Number.isFinite(sizing.T1_C) ? `${fmtTemp(sizing.T1_C)} (${safeFx(sizing.T1_K, 2)} K)` : 'INVALID'}</td>
         </tr>
         <tr>
           <td class="ipds-line-no">13</td>
           <td><strong>Molecular Weight (M) / Specific Heat Ratio (k = Cp/Cv)</strong></td>
-          <td class="mono">${t.mw.toFixed(2)} kg/kmol / k = ${t.k.toFixed(3)}</td>
+          <td class="mono">${safeFx(t.mw, 2)} ${isUSC() ? 'lb/lbmol' : 'kg/kmol'} / k = ${safeFx(t.k, 3)}</td>
           <td class="ipds-line-no">14</td>
-          <td><strong>Compressibility (Z) / Liquid Density (ρ) / Viscosity (μ)</strong></td>
-          <td class="mono">Z = ${t.z.toFixed(3)} / ρ = ${t.rhoLiqKgM3.toFixed(1)} kg/m³ / μ = ${t.viscCp} cP</td>
+          <td><strong>Compressibility (Z) / ${t.fluidPhase === 'twophase' ? 'Inlet Mixture ρ₀' : 'Liquid Density (ρ)'} / Viscosity (μ)</strong></td>
+          <td class="mono">Z = ${safeFx(t.z, 3)} / ρ = ${safeFx(t.rhoLiqKgM3, 1)} kg/m³ / μ = ${safeFx(t.viscCp, 3)} cP</td>
         </tr>
       </table>
 
-      <div class="ipds-section-banner">3. API 520 PART I ORIFICE SIZING &amp; API 526 SELECTION SUMMARY</div>
+      <div class="ipds-section-banner">3. API 520 PART I ORIFICE SIZING &amp; ${sizing.sizingBasis === 'vendor' ? 'VENDOR ACTUAL AREA' : 'API 526'} SELECTION SUMMARY</div>
       <table class="ipds-data-table">
         <tr>
           <td class="ipds-line-no">15</td>
           <td style="width:32%;"><strong>Flow Regime &amp; Critical Choking Pressure (P_cf)</strong></td>
-          <td class="mono" style="width:18%;">${sizing.flowRegime} (${sizing.Pcf_bara > 0 ? fmtPressA(sizing.Pcf_bara) : 'N/A'})</td>
+          <td class="mono" style="width:18%;">${escapeHtml(sizing.flowRegime)} (${sizing.Pcf_bara > 0 ? fmtPressA(sizing.Pcf_bara) : 'N/A'})</td>
           <td class="ipds-line-no">16</td>
           <td style="width:32%;"><strong>Sizing Coefficients (Kd / Kb or Kw / Kc / Kv / Ksh)</strong></td>
-          <td class="mono" style="width:18%;">Kd=${sizing.Kd} | Kb=${sizing.Kb.toFixed(3)} | Kc=${sizing.Kc}${sizing.fluidPhase === 'steam' ? ` | Kn=${sizing.Kn.toFixed(3)} | Ksh=${sizing.Ksh.toFixed(3)}` : ` | Kv=${Number.isFinite(sizing.Kv) ? sizing.Kv.toFixed(3) : '—'}`}</td>
+          <td class="mono" style="width:18%;">Kd=${safeFx(sizing.Kd, 3)}${sizing.kdIsCustom ? ' (custom)' : ''} | Kb=${safeFx(sizing.Kb, 3)} | Kc=${safeFx(sizing.Kc, 2)}${sizing.fluidPhase === 'steam' ? ` | Kn=${safeFx(sizing.Kn, 3)} | Ksh=${safeFx(sizing.Ksh, 3)}` : (sizing.fluidPhase === 'twophase' ? ` | ω=${safeFx(sizing.omegaUsed, 2)} | G*=${safeFx(sizing.G_star, 3)}` : ` | Kv=${Number.isFinite(sizing.Kv) ? sizing.Kv.toFixed(3) : '—'}`)}</td>
         </tr>
         <tr>
           <td class="ipds-line-no">17</td>
           <td><strong>Required Effective Orifice Area (A_req)</strong></td>
-          <td class="mono" style="font-weight:800;color:#dc2626;">${Number.isFinite(sizing.reqAreaMm2) ? `${sizing.reqAreaMm2.toFixed(1)} mm² (${sizing.reqAreaIn2.toFixed(4)} in²)` : 'INVALID (ΔP ≤ 0)'}</td>
+          <td class="mono" style="font-weight:800;color:#dc2626;">${Number.isFinite(sizing.reqAreaMm2) ? `${sizing.reqAreaMm2.toFixed(1)} mm² (${sizing.reqAreaIn2.toFixed(4)} in²)` : `INVALID (${escapeHtml(sizing.invalidCode || 'CHECK INPUTS')})`}</td>
           <td class="ipds-line-no">18</td>
-          <td><strong>Selected API 526 Standard Orifice &amp; Area (A_sel)</strong></td>
-          <td class="mono" style="font-weight:800;color:#0369a1;">Orifice "${sizing.selectedOrifice.letter}" — ${sizing.selectedOrifice.areaMm2.toFixed(1)} mm² (${sizing.selectedOrifice.areaIn2.toFixed(3)} in²)</td>
+          <td><strong>Selected ${sizing.selectedOrifice.isVendorRated ? 'Vendor Actual' : 'API 526 Standard'} Orifice &amp; Area</strong></td>
+          <td class="mono" style="font-weight:800;color:#0369a1;">Orifice "${escapeHtml(sizing.selectedOrifice.letter)}" — ${sizing.selectedOrifice.areaMm2.toFixed(1)} mm² (${sizing.selectedOrifice.areaIn2.toFixed(3)} in²)</td>
         </tr>
         <tr>
           <td class="ipds-line-no">19</td>
-          <td><strong>Standard Valve Inlet × Outlet Flange Size</strong></td>
-          <td class="mono" style="font-weight:700;">${sizing.selectedOrifice.inletOutFlange}</td>
+          <td><strong>Valve Flange Size / Basis</strong></td>
+          <td class="mono" style="font-weight:700;">${escapeHtml(sizing.selectedOrifice.inletOutFlange)}</td>
           <td class="ipds-line-no">20</td>
           <td><strong>Orifice Utilization % &amp; Valve Rated Capacity (W_rated)</strong></td>
           <td class="mono">${sizing.selectedOrifice.utilizationPct.toFixed(1)}% | W_rated = ${fmtFlow(sizing.ratedCapacityKgHr)}</td>
@@ -4772,6 +5109,7 @@
           </tr>
         `).join('')}
       </table>
+      ${discHtml}
     `;
   }
 
@@ -4808,10 +5146,10 @@
           <td class="mono" style="font-weight:700;">${Number.isFinite(s.reqAreaMm2) ? `${s.reqAreaMm2.toFixed(1)} mm²` : 'INVALID'}</td>
           <td class="mono" style="font-weight:800;color:var(--accent-primary);">${s.selectedOrifice.letter} (${s.selectedOrifice.inletOutFlange})</td>
           <td class="mono">
-            <span class="status-badge ${h.inlet.passes3Pct ? 'status-pass' : 'status-fail'}">${escapeHtml(tagItem.inletNps)}: ${h.inlet.lossPctOfSet.toFixed(2)}%</span>
+            <span class="status-badge ${h.inlet.passes3Pct ? 'status-pass' : 'status-fail'}">${escapeHtml(tagItem.inletNps)}: ${Number.isFinite(h.inlet.lossPctOfSet) ? h.inlet.lossPctOfSet.toFixed(2) + '%' : '—'}</span>
           </td>
           <td class="mono">
-            <span class="status-badge ${h.outlet.passesBackpressure ? 'status-pass' : 'status-fail'}">${escapeHtml(tagItem.outletNps)}: ${h.outlet.totalBackPctOfSet.toFixed(1)}%</span>
+            <span class="status-badge ${h.outlet.passesBackpressure ? 'status-pass' : 'status-fail'}">${escapeHtml(tagItem.outletNps)}: ${Number.isFinite(h.outlet.totalBackPctOfSet) ? h.outlet.totalBackPctOfSet.toFixed(1) + '%' : '—'}</span>
           </td>
           <td>
             <div style="display:flex;gap:0.35rem;">
@@ -4929,26 +5267,41 @@
 
   function recomputeAll() {
     const t = state.tag;
-    const scenariosBundle = evaluateAllScenariosForTag(t);
+    const safeAtm = (Number.isFinite(t.atmPressureBara) && t.atmPressureBara > 0) ? t.atmPressureBara : 1.01325;
     const { sizing, hyd } = computeForTag(t);
-    const pumpRes = E.calcPumpLoopHydraulics({
-      ...state.pumpLoop,
-      atmPressureBara: t.atmPressureBara || 1.01325
-    });
-    const vesselRes = E.calcVesselSizingFromScratch({
-      ...state.vessel,
-      atmPressureBara: t.atmPressureBara || 1.01325
+    const runSafe = (label, fn) => {
+      try { fn(); } catch (err) { console.error(`recomputeAll[${label}]:`, err); }
+    };
+
+    // Always render Step 2 sizing FIRST so displayed outputs can NEVER lag behind on-screen inputs
+    runSafe('sizing', () => renderSizingOutputs(sizing));
+    runSafe('hydraulics', () => renderHydraulicsOutputs(sizing, hyd));
+
+    let scenariosBundle = null;
+    runSafe('scenarios', () => {
+      scenariosBundle = evaluateAllScenariosForTag(t);
+      renderScenarioOutputs(scenariosBundle);
     });
 
-    renderVesselOutputs(vesselRes);
-    renderScenarioOutputs(scenariosBundle);
-    renderSizingOutputs(sizing);
-    renderHydraulicsOutputs(sizing, hyd);
-    renderPumpOutputs(pumpRes);
-    renderIpdsDatasheet(t, scenariosBundle, sizing, hyd, pumpRes, vesselRes);
-    renderProjectRegisterTable();
-    recomputeAndRenderPlant3d(t, sizing, hyd, pumpRes, vesselRes);
-    updateAskPsvContextBar(t, sizing, hyd, pumpRes, vesselRes);
+    let pumpRes = null;
+    runSafe('pump', () => {
+      pumpRes = E.calcPumpLoopHydraulics({ ...state.pumpLoop, atmPressureBara: safeAtm });
+      renderPumpOutputs(pumpRes);
+    });
+
+    let vesselRes = null;
+    runSafe('vessel', () => {
+      vesselRes = E.calcVesselSizingFromScratch({ ...state.vessel, atmPressureBara: safeAtm });
+      renderVesselOutputs(vesselRes);
+    });
+
+    runSafe('ipds', () => {
+      const sb = scenariosBundle || { governing: { scenarioName: scenarioLabel(t.governingScenarioKey) } };
+      renderIpdsDatasheet(t, sb, sizing, hyd, pumpRes, vesselRes);
+    });
+    runSafe('register', () => renderProjectRegisterTable());
+    runSafe('plant3d', () => recomputeAndRenderPlant3d(t, sizing, hyd, pumpRes, vesselRes));
+    runSafe('askPsvBar', () => updateAskPsvContextBar(t, sizing, hyd, pumpRes, vesselRes));
     scheduleAutosave();
   }
 
@@ -5570,7 +5923,13 @@
       });
     }
 
-    // Analyze P&ID with Gemini (API 521 §4 Overpressure Scenario Identification)
+    // Analyze P&ID with Gemini (API 521 §4 Overpressure Scenario Identification) + Local Offline Screen
+    const btnAnalyzePidLocal = document.getElementById('btnAnalyzePidLocal');
+    if (btnAnalyzePidLocal) {
+      btnAnalyzePidLocal.addEventListener('click', () => {
+        runLocalPidScreen();
+      });
+    }
     const btnAnalyzePid = document.getElementById('btnAnalyzePidGemini');
     if (btnAnalyzePid) {
       btnAnalyzePid.addEventListener('click', () => {
@@ -5829,6 +6188,8 @@
     document.querySelectorAll('#phaseSelectorGroup .seg-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         state.tag.fluidPhase = btn.dataset.phase;
+        state.tag.kdOverride = null;
+        if (state.tag.fluidPhase !== 'liquid') state.tag.liquidInputBasis = 'mass';
         syncTagToDomInputs();
         recomputeAll();
       });
@@ -5872,13 +6233,75 @@
       recomputeAll();
     });
 
+    // Liquid Input Basis toggle (Mass + ρ vs Volume Flow + SG)
+    document.querySelectorAll('#liquidFlowBasisGroup .seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        readDomInputsToTag();
+        state.tag.liquidInputBasis = btn.dataset.lbasis === 'volumetric' ? 'volumetric' : 'mass';
+        syncTagToDomInputs();
+        recomputeAll();
+      });
+    });
+
+    // Overpressure dropdown (3% / 10% / 16% / 21% / Custom)
+    document.getElementById('inpOverpressurePct').addEventListener('change', (e) => {
+      const fgCustom = document.getElementById('fgCustomOverpressure');
+      if (e.target.value === 'custom') {
+        state.tag.overpressureMode = 'custom';
+        if (fgCustom) fgCustom.style.display = '';
+        const inp = document.getElementById('inpCustomOverpressurePct');
+        if (inp) {
+          if (!Number.isFinite(Number(inp.value)) || Number(inp.value) <= 0) inp.value = Number.isFinite(state.tag.overpressurePct) ? state.tag.overpressurePct : 10;
+          inp.focus();
+        }
+      } else {
+        state.tag.overpressureMode = 'preset';
+        if (fgCustom) fgCustom.style.display = 'none';
+      }
+      readDomInputsToTag();
+      recomputeAll();
+    });
+
+    // Sizing Basis (API 526 Effective vs Vendor-Rated Actual Area) & Reset Kd
+    const selSizingBasis = document.getElementById('inpSizingBasis');
+    if (selSizingBasis) {
+      selSizingBasis.addEventListener('change', () => {
+        const isVendor = selSizingBasis.value === 'vendor';
+        state.tag.sizingBasis = isVendor ? 'vendor' : 'api526';
+        const fgA = document.getElementById('fgVendorArea');
+        const fgM = document.getElementById('fgVendorModel');
+        if (fgA) fgA.style.display = isVendor ? '' : 'none';
+        if (fgM) fgM.style.display = isVendor ? '' : 'none';
+        if (isVendor && (!Number.isFinite(state.tag.vendorActualAreaMm2) || state.tag.vendorActualAreaMm2 <= 0)) {
+          const { sizing } = computeForTag({ ...state.tag, sizingBasis: 'api526' });
+          state.tag.vendorActualAreaMm2 = (sizing.selectedOrifice && sizing.selectedOrifice.areaMm2 > 0) ? sizing.selectedOrifice.areaMm2 : 1840.6;
+          const inpVA = document.getElementById('inpVendorArea');
+          if (inpVA) inpVA.value = isUSC() ? U.mm2ToIn2(state.tag.vendorActualAreaMm2).toFixed(4) : state.tag.vendorActualAreaMm2.toFixed(1);
+        }
+        readDomInputsToTag();
+        recomputeAll();
+      });
+    }
+    const btnResetKd = document.getElementById('btnResetKd');
+    if (btnResetKd) {
+      btnResetKd.addEventListener('click', () => {
+        state.tag.kdOverride = null;
+        const kdDef = E.defaultApiKd ? E.defaultApiKd(state.tag.fluidPhase) : 0.975;
+        const inpKd = document.getElementById('inpKdOverride');
+        if (inpKd) inpKd.value = kdDef.toFixed(3);
+        readDomInputsToTag();
+        recomputeAll();
+      });
+    }
+
     // All Step 2 & Step 3 & Context inputs
     const reactiveIds = [
       'ctxTagNumber', 'ctxService', 'ctxEquipment', 'ctxProject', 'ctxClient', 'ctxPid',
       'inpMw', 'inpK', 'inpZ', 'inpRhoLiq', 'inpVisc', 'inpSteamSh', 'inpOmega',
       'selTwoPhaseInlet', 'selOmegaSource', 'inpTpPsat', 'inpTpOmegaS', 'inpTpV0', 'inpTpV9', 'inpTpX0', 'inpTpHfg', 'inpTpVl', 'inpTpVg', 'inpTpCpL', 'chkHdiCompare',
       'inpFlowRate', 'inpRelievingTemp', 'inpOpPressure', 'inpSetPressure',
-      'inpOverpressurePct', 'inpAtmPressure', 'inpSuperBack', 'inpBuiltUpBack',
+      'inpCustomOverpressurePct', 'inpAtmPressure', 'inpSuperBack', 'inpBuiltUpBack',
+      'inpKdOverride', 'inpVendorArea', 'inpVendorModel',
       'inpRuptureDisc', 'inpManualKb', 'inpHydFlowBasis',
       'inpInletNps', 'inpInletSch', 'inpInletLength', 'inpInletFittingsK', 'inpInletElev',
       'inpOutletNps', 'inpOutletSch', 'inpOutletLength', 'inpOutletFittingsK'
@@ -6005,22 +6428,25 @@
       const { sizing: s, hyd: h } = computeForTag(t);
       const rows = [
         ['PARAMETER', 'VALUE', 'UNITS / NOTES'],
+        ['Software Version', `PSVCalc Pro v${E.APP_VERSION || '2.4.0'}`, 'Preliminary sizing only — verify against official API/ASME/IEC editions & vendor data'],
         ['PSV Tag Number', t.tagNumber, t.pidNumber],
         ['Service Description', t.service, t.equipmentProtected],
         ['Project / Client', t.projectTitle, t.clientName],
         ['Fluid Phase', t.fluidPhase.toUpperCase(), `MW=${t.mw}, k=${t.k}, Z=${t.z}, rho=${t.rhoLiqKgM3} kg/m3`],
-        ['Required Relief Rate (W)', t.flowRateKgHr.toFixed(1), 'kg/h'],
-        ['Set Pressure (P_set)', t.setPressureBarg.toFixed(2), 'barg'],
-        ['Allowed Overpressure', t.overpressurePct.toFixed(1), '%'],
-        ['Relieving Pressure (P1)', s.P1_bara.toFixed(3), 'bara'],
-        ['Total Backpressure (P2)', s.P_backBarg.toFixed(2), 'barg'],
+        ['Required Relief Rate (W)', Number.isFinite(t.flowRateKgHr) ? t.flowRateKgHr.toFixed(1) : 'INVALID', 'kg/h'],
+        ['Set Pressure (P_set)', Number.isFinite(t.setPressureBarg) ? t.setPressureBarg.toFixed(2) : 'INVALID', 'barg'],
+        ['Allowed Overpressure', Number.isFinite(t.overpressurePct) ? t.overpressurePct.toFixed(1) : 'INVALID', '%'],
+        ['Relieving Pressure (P1)', Number.isFinite(s.P1_bara) ? s.P1_bara.toFixed(3) : '—', 'bara'],
+        ['Total Backpressure (P2)', Number.isFinite(s.P_backBarg) ? s.P_backBarg.toFixed(2) : '—', 'barg'],
         ['Flow Regime', s.flowRegime, `P_cf = ${s.Pcf_bara.toFixed(3)} bara`],
-        ['Required Orifice Area (A_req)', Number.isFinite(s.reqAreaMm2) ? s.reqAreaMm2.toFixed(1) : 'INVALID', Number.isFinite(s.reqAreaIn2) ? `mm2 (${s.reqAreaIn2.toFixed(4)} in2)` : 'dP <= 0'],
-        ['Selected API 526 Orifice', s.selectedOrifice.letter, `${s.selectedOrifice.areaMm2} mm2 (${s.selectedOrifice.inletOutFlange})`],
+        ['Sizing Basis / Kd', `${s.sizingBasis === 'vendor' ? 'Vendor-Rated Actual Area' : 'API 526 Effective Area'}`, `Kd = ${s.Kd.toFixed(3)}${s.kdIsCustom ? ' (Custom)' : ' (API Default)'}`],
+        ['Required Orifice Area (A_req)', Number.isFinite(s.reqAreaMm2) ? s.reqAreaMm2.toFixed(1) : 'INVALID', Number.isFinite(s.reqAreaIn2) ? `mm2 (${s.reqAreaIn2.toFixed(4)} in2)` : (s.invalidReason || 'Invalid input')],
+        ['Selected Orifice', s.selectedOrifice.letter, `${s.selectedOrifice.areaMm2} mm2 (${s.selectedOrifice.inletOutFlange})`],
         ['Valve Rated Capacity (W_rated)', s.ratedCapacityKgHr.toFixed(1), 'kg/h'],
         ['Inlet Line Size & Non-Recov Loss', `${h.inlet.nps} ${h.inlet.schedule}`, `dP_nonRecov = ${h.inlet.lossPctOfSet.toFixed(2)}% of P_set (Limit <= 3%) | dP_static = ${(h.inlet.dP_staticHeadBar || 0).toFixed(3)} bar`],
         ['Outlet Line Size & Backpressure', `${h.outlet.nps} ${h.outlet.schedule}`, `P_bt = ${h.outlet.totalBackPctOfSet.toFixed(1)}% of P_set, Mach = ${h.outlet.machNumber.toFixed(2)}`],
-        ['Discharge Reaction Force (Fr)', h.outlet.reactionForceKn.toFixed(2), `kN (${Math.round(h.outlet.reactionForceLbf)} lbf)`]
+        ['Discharge Reaction Force (Fr)', h.outlet.reactionForceKn.toFixed(2), `kN (${Math.round(h.outlet.reactionForceLbf)} lbf)`],
+        ['Engineering Disclaimer', 'PRELIMINARY SIZING ONLY', E.ENGINEERING_DISCLAIMER || 'Verify against current API/ASME editions and vendor-certified data.']
       ];
       exportCsvFile(`${escapeHtml(t.tagNumber)}_IPDS_Calculation.csv`, rows);
     });
@@ -6418,20 +6844,22 @@
         equipmentProtected: t.equipmentProtected,
         fluidPhase: t.fluidPhase,
         valveType: t.valveType,
-        ruptureDisc: !!t.ruptureDisc,
-        setPressureBarg: Number(t.setPressureBarg.toFixed(3)),
-        overpressurePct: Number(t.overpressurePct.toFixed(1)),
-        relievingPressureBara: Number(sizing.P1_bara.toFixed(3)),
-        flowRateKgHr: Number(t.flowRateKgHr.toFixed(1)),
+        ruptureDisc: !!t.ruptureDiscUpstream,
+        sizingBasis: sizing.sizingBasis || 'api526',
+        Kd: Number((sizing.Kd || 0.975).toFixed(3)),
+        setPressureBarg: Number.isFinite(t.setPressureBarg) ? Number(t.setPressureBarg.toFixed(3)) : null,
+        overpressurePct: Number.isFinite(t.overpressurePct) ? Number(t.overpressurePct.toFixed(1)) : null,
+        relievingPressureBara: Number.isFinite(sizing.P1_bara) ? Number(sizing.P1_bara.toFixed(3)) : null,
+        flowRateKgHr: Number.isFinite(t.flowRateKgHr) ? Number(t.flowRateKgHr.toFixed(1)) : null,
         flowRegime: sizing.flowRegime,
         reqAreaMm2: Number.isFinite(sizing.reqAreaMm2) ? Number(sizing.reqAreaMm2.toFixed(1)) : null,
         reqAreaIn2: Number.isFinite(sizing.reqAreaIn2) ? Number(sizing.reqAreaIn2.toFixed(4)) : null,
         selectedOrificeLetter: sizing.selectedOrifice.letter,
         selectedOrificeAreaMm2: sizing.selectedOrifice.areaMm2,
         flangeSize: sizing.selectedOrifice.inletOutFlange,
-        ratedCapacityKgHr: Number(sizing.ratedCapacityKgHr.toFixed(1)),
-        Kb: Number(sizing.Kb.toFixed(3)),
-        Kc: Number(sizing.Kc.toFixed(2)),
+        ratedCapacityKgHr: Number((sizing.ratedCapacityKgHr || 0).toFixed(1)),
+        Kb: Number((sizing.Kb || 1).toFixed(3)),
+        Kc: Number((sizing.Kc || 1).toFixed(2)),
         Kv: Number.isFinite(sizing.Kv) ? Number(sizing.Kv.toFixed(3)) : null,
         Ksh: Number((sizing.Ksh || 1).toFixed(4))
       },
@@ -6447,7 +6875,7 @@
         recommendedInletNps: hyd.inlet.recommendedNps,
         outletNps: hyd.outlet.nps,
         outletLengthM: t.outletLengthM,
-        superimposedBackBarg: Number(t.superimposedBackBarg.toFixed(2)),
+        superimposedBackBarg: Number.isFinite(t.superimposedBackBarg) ? Number(t.superimposedBackBarg.toFixed(2)) : 0,
         builtUpBackBarg: Number(hyd.outlet.builtUpBackBarg.toFixed(3)),
         totalBackBarg: Number(hyd.outlet.totalBackBarg.toFixed(3)),
         totalBackPctOfSet: Number(hyd.outlet.totalBackPctOfSet.toFixed(1)),
@@ -6711,7 +7139,7 @@
       return [
         `**Live API 610 / API 14E Pump Audit for \`${pmp.pumpTag}\` (${pmp.service}):**`,
         `- **Total Differential Head (TDH):** \`${pmp.tdhRatedM} m\` at rated flow \`${pmp.ratedFlowM3Hr} m³/h\` (Shutoff discharge = \`${pmp.shutoffDischargeBarg} barg\`, API 610 motor = \`${pmp.selectedMotorKw} kW\`).`,
-        `- **NPSHa vs. NPSHr ([API 610](https://energy-steel.com/wp-content/uploads/2024/12/API-610.pdf)):** \`NPSHa = ${pmp.npshaM} m\` vs \`NPSHr = ${pmp.npshrM} m\` (Margin = \`+${pmp.npshMarginM} m\` — **${pmp.npshCompliant ? 'PASS' : 'FAIL — Cavitation Risk'}**).`,
+        `- **NPSHa vs. NPSHr ([API 610](https://www.apiwebstore.org/standards/610)):** \`NPSHa = ${pmp.npshaM} m\` vs \`NPSHr = ${pmp.npshrM} m\` (Margin = \`+${pmp.npshMarginM} m\` — **${pmp.npshCompliant ? 'PASS' : 'FAIL — Cavitation Risk'}**).`,
         `- **Line Hydraulics (API RP 14E):** Suction \`${pmp.suctionNps}\` (\`v = ${pmp.suctionVelocityMS} m/s\`) · Discharge \`${pmp.dischargeNps}\` (\`v = ${pmp.dischargeVelocityMS} m/s\`) · Control Valve Rated \`Cv = ${pmp.controlValveRatedCv}\`.`
       ].join('\n');
     }
@@ -6719,15 +7147,15 @@
     if (q.includes('audit') || q.includes('active') || q.includes('my tag') || q.includes('current')) {
       return [
         `**Live API 520 / 526 / Part II Engineering Audit for \`${psv.tagNumber}\` (${psv.service}):**`,
-        `- **Orifice Sizing ([API 520 Part I](https://www.psvshop.ir/wp-content/uploads/2022/03/API-520-I.pdf) & API 526):** Phase = \`${psv.fluidPhase.toUpperCase()}\` (${psv.flowRegime}), Set = \`${psv.setPressureBarg} barg\` (\`P1 = ${psv.relievingPressureBara} bara\`), Relief Load = \`${psv.flowRateKgHr} kg/h\` → Required Area \`A_req = ${psv.reqAreaMm2} mm² (${psv.reqAreaIn2} in²)\` → Selected **API 526 Orifice \`${psv.selectedOrificeLetter}\`** (\`${psv.selectedOrificeAreaMm2} mm²\`, \`${psv.flangeSize}\`, Rated \`W_rated = ${psv.ratedCapacityKgHr} kg/h\`).`,
-        `- **Inlet Piping 3% Rule ([API 520 Part II §7.3](https://www.psvshop.ir/wp-content/uploads/2022/03/API-520-II.pdf)):** Line \`${hyd.inletNps}\` (\`L = ${hyd.inletLengthM} m\`) gives non-recoverable loss \`ΔP_in = ${hyd.inletLossBar} bar (${hyd.inletLossPctOfSet}% of P_set)\` — **${hyd.passes3PctInletRule ? 'PASS (≤ 3.0%)' : `FAIL (> 3.0% — Upsize to ${hyd.recommendedInletNps} to prevent chatter)`}**.`,
+        `- **Orifice Sizing ([API 520 Part I](https://www.apiwebstore.org/standards/520pt1) & API 526):** Phase = \`${psv.fluidPhase.toUpperCase()}\` (${psv.flowRegime}), Set = \`${psv.setPressureBarg} barg\` (\`P1 = ${psv.relievingPressureBara} bara\`), Relief Load = \`${psv.flowRateKgHr} kg/h\` → Required Area \`A_req = ${psv.reqAreaMm2} mm² (${psv.reqAreaIn2} in²)\` → Selected **Orifice \`${psv.selectedOrificeLetter}\`** (\`${psv.selectedOrificeAreaMm2} mm²\`, \`${psv.flangeSize}\`, Rated \`W_rated = ${psv.ratedCapacityKgHr} kg/h\`).`,
+        `- **Inlet Piping 3% Rule ([API 520 Part II §7.3](https://www.apiwebstore.org/standards/520pt2)):** Line \`${hyd.inletNps}\` (\`L = ${hyd.inletLengthM} m\`) gives non-recoverable loss \`ΔP_in = ${hyd.inletLossBar} bar (${hyd.inletLossPctOfSet}% of P_set)\` — **${hyd.passes3PctInletRule ? 'PASS (≤ 3.0%)' : `FAIL (> 3.0% — Upsize to ${hyd.recommendedInletNps} to prevent chatter)`}**.`,
         `- **Backpressure & Valve Selection:** Total backpressure \`P_bt = ${hyd.totalBackBarg} barg (${hyd.totalBackPctOfSet}% of P_set)\` on \`${psv.valveType.toUpperCase()}\` valve, Tailpipe Mach = \`${hyd.outletMachNumber}\`, Reaction Force = \`${hyd.reactionForceKn} kN\` — **${hyd.passesBackpressureLimit ? 'PASS' : `WARN (Recommended: ${hyd.recommendedValveType})`}**.`
       ].join('\n');
     }
 
     if (q.includes('3%') || q.includes('inlet') || q.includes('chatter') || q.includes('part ii')) {
       return [
-        `**API 520 Part II §7.3 — The 3% Inlet Pressure Loss Rule ([API 520 Part II PDF](https://www.psvshop.ir/wp-content/uploads/2022/03/API-520-II.pdf)):**`,
+        `**API 520 Part II §7.3 — The 3% Inlet Pressure Loss Rule ([API 520 Part II](https://www.apiwebstore.org/standards/520pt2)):**`,
         `- **Mandatory Criterion:** The total non-recoverable frictional pressure loss from the protected equipment nozzle to the PRV inlet flange must not exceed **3% of gauge set pressure** (\`ΔP_in ≤ 0.03 × P_set\`).`,
         `- **Why Evaluated at Rated Capacity (\`W_rated\`):** Once a spring-loaded PSV pops open, it flows at the **selected orifice's full rated capacity (\`W_rated\`)**, not just the required process load (\`W_req\`). If \`ΔP_in > 3%\`, static pressure under the disc drops below reseating pressure, causing violent rapid cycling (**valve chatter**) that destroys seats and flange joints.`,
         `- **Your Active Tag (\`${psv.tagNumber}\`):** Inlet \`${hyd.inletNps}\` loss is \`${hyd.inletLossPctOfSet}%\` of \`${psv.setPressureBarg} barg\` at \`W_rated = ${psv.ratedCapacityKgHr} kg/h\` (${hyd.passes3PctInletRule ? 'PASS' : `Recommend upsizing to ${hyd.recommendedInletNps}`}).`
@@ -6736,17 +7164,17 @@
 
     if (q.includes('bellows') || q.includes('pilot') || q.includes('conventional') || q.includes('backpressure') || q.includes('kb')) {
       return [
-        `**PRV Type Selection & Backpressure Derating ([API 520 Part I PDF](https://www.psvshop.ir/wp-content/uploads/2022/03/API-520-I.pdf)):**`,
-        `- **Conventional Spring-Loaded PSV:** Permitted only when built-up backpressure does not exceed allowable overpressure (**10%** non-fire, **21%** fire) and superimposed backpressure is constant.`,
+        `**PRV Type Selection & Backpressure Derating ([API 520 Part I](https://www.apiwebstore.org/standards/520pt1)):**`,
+        `- **Conventional Spring-Loaded PSV:** Permitted only when built-up backpressure does not exceed allowable overpressure (**3%** boiler, **10%** non-fire, **21%** fire) and superimposed backpressure is constant.`,
         `- **Balanced-Bellows PRV:** Required when total backpressure is between **10% and 50% of gauge set pressure** or flare header backpressure varies. Applies capacity derating factor \`K_b\` (API 520 Fig. 30 for vapors; \`K_b = 1.0\` up to 30% backpressure, \`~0.85\` at 40%) or \`K_w\` (Fig. 32 for liquids).`,
-        `- **Pilot-Operated PRV:** Required when total backpressure exceeds **50% of set pressure**, when operating pressure is within **5% of set pressure**, or when zero inlet/backpressure effect on set pressure is needed.`,
+        `- **Pilot-Operated PRV:** Required when total backpressure exceeds **50% of set pressure**, when operating pressure exceeds **90% of set pressure**, or when zero inlet/backpressure effect on set pressure is needed.`,
         `- **Your Active Tag (\`${psv.tagNumber}\`):** Currently \`${psv.valveType.toUpperCase()}\` with \`K_b = ${psv.Kb}\` and total backpressure \`${hyd.totalBackPctOfSet}%\` of set pressure.`
       ].join('\n');
     }
 
     if (q.includes('fire') || q.includes('521') || q.includes('wetted') || q.includes('25 ft') || q.includes('7.62')) {
       return [
-        `**External Pool Fire Relief Load ([API 521 §4.4.13 PDF](https://eballotprodstorage.blob.core.windows.net/eballotscontainer/521_e9-WI_11-20250610.pdf)):**`,
+        `**External Pool Fire Relief Load ([API 521 §4.4.13](https://www.apiwebstore.org/standards/521)):**`,
         `- **7.62 m (25 ft) Flame Envelope Limit:** Only liquid-wetted internal vessel surface area (\`A_ws\`, m²) up to **7.62 m (25 ft)** above the fire source grade is included in pool fire heat absorption.`,
         `- **Liquid-Wetted Heat Absorption (SI):**`,
         `  - With adequate drainage & prompt firefighting: \`Q = 43,200 × F × A_ws^0.82\` Watts (\`21,000 × F × A_ws^0.82 BTU/hr\` in USC).`,
@@ -6757,26 +7185,26 @@
 
     if (q.includes('omega') || q.includes('leung') || q.includes('two-phase') || q.includes('2-phase') || q.includes('flashing')) {
       return [
-        `**DIERS Leung Omega (ω) Two-Phase Sizing ([API 520 Part I Annex C PDF](https://www.psvshop.ir/wp-content/uploads/2022/03/API-520-I.pdf)):**`,
-        `- **Omega Compressibility Parameter:** \`ω = α_0 + (ρ_0 · C_p · T_0 · P_0) / (λ · ρ_v0)²\`, where the first term represents inlet non-condensable/vapor void fraction (\`α_0\`) and the second term captures thermal flashing inside the nozzle throat.`,
-        `- **Critical Pressure Ratio & Flux:** From \`ω\`, the critical throat pressure ratio \`η_c = P_cf / P_1\` is solved iteratively; when \`P_2 ≤ P_cf\`, the flow is choked and two-phase mass flux \`G_tp (kg/m²·s)\` determines \`A_req = W / (3.6 × K_d × K_b × K_c × G_tp)\`.`
+        `**DIERS Leung Omega (ω) Two-Phase Sizing ([API 520 Part I Annex C](https://www.apiwebstore.org/standards/520pt1)):**`,
+        `- **Full Saturated Omega Parameter (Eq. C.1):** \`ω = x_0·v_g0/v_0 + (C_p,l·T_0·P_0/v_0)·((v_g0 − v_l0)/h_fg)²\` (simplifies to \`α_0 + ρ_0·C_p,l·T_0·P_0/(h_fg·ρ_v0)²\` when \`v_g0 ≫ v_l0\`), where \`ρ_0 = 1/v_0\` is the homogeneous **inlet mixture density**.`,
+        `- **Critical Pressure Ratio & Flux:** From \`ω\`, the critical throat pressure ratio \`η_c = P_cf / P_1\` is solved; when \`P_2 ≤ P_cf\`, the flow is choked and two-phase mass flux \`G_tp (kg/m²·s)\` determines \`A_req = W / (3.6 × K_d × K_b × K_c × G_tp)\`.`
       ].join('\n');
     }
 
     if (q.includes('pump') || q.includes('610') || q.includes('npsh') || q.includes('cavitation')) {
       return [
-        `**Centrifugal Pump NPSHa & Hydraulic Verification ([API 610 PDF](https://energy-steel.com/wp-content/uploads/2024/12/API-610.pdf)):**`,
+        `**Centrifugal Pump NPSHa & Hydraulic Verification ([API 610](https://www.apiwebstore.org/standards/610)):**`,
         `- **Available NPSH Formula:** \`NPSHa = (P_suction,abs − P_vapor,abs) × 10⁵ / (ρ · g)\` (meters of liquid head at the pump suction flange after subtracting suction line Darcy-Weisbach friction loss).`,
-        `- **API 610 Cavitation Margin:** Requires \`NPSHa ≥ max(NPSHr + 1.0 m, 1.10 × NPSHr)\`.`,
+        `- **API 610 Cavitation Margin:** Requires \`NPSHa ≥ NPSHr + max(1.0 m, 0.10 × NPSHr)\` (equivalently \`max(NPSHr + 1.0 m, 1.10 × NPSHr)\`).`,
         `- **Active Pump Loop (\`${pmp.pumpTag}\`):** \`NPSHa = ${pmp.npshaM} m\`, \`NPSHr = ${pmp.npshrM} m\`, Margin = \`+${pmp.npshMarginM} m\` (${pmp.npshCompliant ? 'PASS' : 'FAIL'}).`
       ].join('\n');
     }
 
     return [
       `**API 520 / 521 / 526 / 610 Guidance for Active Tag \`${psv.tagNumber}\`:**`,
-      `- **Sizing Basis ([API 520 Part I](https://www.psvshop.ir/wp-content/uploads/2022/03/API-520-I.pdf)):** Relieving pressure \`P_1 = P_set × (1 + overpressure/100) + P_atm = ${psv.relievingPressureBara} bara\`. Required area \`A_req = ${psv.reqAreaMm2} mm²\` selects **API 526 Orifice \`${psv.selectedOrificeLetter}\`** (\`${psv.selectedOrificeAreaMm2} mm²\`, \`${psv.flangeSize}\`).`,
-      `- **Piping Audit ([API 520 Part II](https://www.psvshop.ir/wp-content/uploads/2022/03/API-520-II.pdf)):** Inlet \`${hyd.inletNps}\` loss is \`${hyd.inletLossPctOfSet}%\` (limit ≤ 3.0%); outlet \`${hyd.outletNps}\` total backpressure is \`${hyd.totalBackPctOfSet}%\` of set pressure.`,
-      `- **Reference Standards:** [API 520 Part I](https://www.psvshop.ir/wp-content/uploads/2022/03/API-520-I.pdf) · [API 520 Part II](https://www.psvshop.ir/wp-content/uploads/2022/03/API-520-II.pdf) · [API 521](https://eballotprodstorage.blob.core.windows.net/eballotscontainer/521_e9-WI_11-20250610.pdf) · [API 610](https://energy-steel.com/wp-content/uploads/2024/12/API-610.pdf).`
+      `- **Sizing Basis ([API 520 Part I](https://www.apiwebstore.org/standards/520pt1)):** Relieving pressure \`P_1 = P_set × (1 + overpressure/100) + P_atm = ${psv.relievingPressureBara} bara\`. Required area \`A_req = ${psv.reqAreaMm2} mm²\` selects **Orifice \`${psv.selectedOrificeLetter}\`** (\`${psv.selectedOrificeAreaMm2} mm²\`, \`${psv.flangeSize}\`).`,
+      `- **Piping Audit ([API 520 Part II](https://www.apiwebstore.org/standards/520pt2)):** Inlet \`${hyd.inletNps}\` loss is \`${hyd.inletLossPctOfSet}%\` (limit ≤ 3.0%); outlet \`${hyd.outletNps}\` total backpressure is \`${hyd.totalBackPctOfSet}%\` of set pressure.`,
+      `- **Official Standards Store:** [API 520 Part I](https://www.apiwebstore.org/standards/520pt1) · [API 520 Part II](https://www.apiwebstore.org/standards/520pt2) · [API 521](https://www.apiwebstore.org/standards/521) · [API 610](https://www.apiwebstore.org/standards/610).`
     ].join('\n');
   }
 
@@ -6891,7 +7319,7 @@
     const ctx = buildAskPsvContextSnapshot(t, sizing, hyd, pumpRes);
 
     const welcomeMd = [
-      `Hello! I am **Ask PSV**, your process safety and hydraulics AI assistant strictly grounded in **[API 520 Pt I Sizing PDF](https://www.psvshop.ir/wp-content/uploads/2022/03/API-520-I.pdf)**, **[API 520 Pt II Piping PDF](https://www.psvshop.ir/wp-content/uploads/2022/03/API-520-II.pdf)**, **[API 521 Relief PDF](https://eballotprodstorage.blob.core.windows.net/eballotscontainer/521_e9-WI_11-20250610.pdf)**, **API 526**, and **[API 610 Pump PDF](https://energy-steel.com/wp-content/uploads/2024/12/API-610.pdf)**.`,
+      `Hello! I am **Ask PSV**, your process safety and hydraulics AI assistant strictly grounded in **[API 520 Pt I (API Store)](https://www.apiwebstore.org/standards/520pt1)**, **[API 520 Pt II (API Store)](https://www.apiwebstore.org/standards/520pt2)**, **[API 521 (API Store)](https://www.apiwebstore.org/standards/521)**, **API 526**, **[API 610 (API Store)](https://www.apiwebstore.org/standards/610)**, and **IEC 60534**.`,
       `- **Live Context Connected:** I can see your active PSV tag \`${ctx.psvTag.tagNumber}\` (Orifice \`${ctx.psvTag.selectedOrificeLetter}\`, Inlet ΔP = \`${ctx.pipingHydraulics.inletLossPctOfSet}%\`) and Pump \`${ctx.pumpLoop.pumpTag}\` (\`NPSHa = ${ctx.pumpLoop.npshaM} m\`).`,
       `- Ask me to **audit your active calculation**, explain any **API standard equation or clause**, or click a prompt chip above!`
     ].join('\n');
@@ -6916,6 +7344,8 @@
 
     const openBtn = document.getElementById('btnOpenAskPsv');
     const fabBtn = document.getElementById('askPsvFloatingBtn');
+    const fabWrap = document.getElementById('askPsvFabWrap');
+    const dismissFabBtn = document.getElementById('btnDismissAskPsvFab');
     const closeBtn = document.getElementById('btnCloseAskPsv');
     const clearBtn = document.getElementById('btnClearAskPsv');
     const auditBtn = document.getElementById('btnAuditActiveTag');
@@ -6926,6 +7356,32 @@
     if (fabBtn) fabBtn.addEventListener('click', () => toggleAskPsvDrawer(true));
     if (closeBtn) closeBtn.addEventListener('click', () => toggleAskPsvDrawer(false));
     if (clearBtn) clearBtn.addEventListener('click', () => renderAskPsvWelcome());
+
+    // Keep floating Ask PSV pill hidden while top header is visible or if user dismissed it
+    if (fabWrap) {
+      let dismissed = false;
+      try { dismissed = sessionStorage.getItem('psvcalc_fab_dismissed') === '1'; } catch (_) {}
+      const updateFab = (headerVisible) => {
+        fabWrap.classList.toggle('fab-hidden', dismissed || headerVisible);
+      };
+      if (dismissFabBtn) {
+        dismissFabBtn.addEventListener('click', () => {
+          dismissed = true;
+          try { sessionStorage.setItem('psvcalc_fab_dismissed', '1'); } catch (_) {}
+          fabWrap.classList.add('fab-hidden');
+        });
+      }
+      const headerEl = document.querySelector('.app-header');
+      if (headerEl && typeof IntersectionObserver === 'function') {
+        const io = new IntersectionObserver((entries) => {
+          const entry = entries[0];
+          if (entry) updateFab(entry.isIntersecting);
+        }, { threshold: 0.05 });
+        io.observe(headerEl);
+      } else {
+        updateFab(true);
+      }
+    }
     if (auditBtn) {
       auditBtn.addEventListener('click', () => {
         sendAskPsvQuestion('Audit my active PSV tag and piping hydraulics against API 520 Part I, Part II (3% inlet rule), and API 526.');
@@ -7042,6 +7498,7 @@
   function buildWorkspace({ register = true, cases = true, report = true } = {}) {
     const ws = {
       app: APP_NAME,
+      appVersion: E.APP_VERSION || '2.4.0',
       schemaVersion: SCHEMA_VERSION,
       savedAt: new Date().toISOString(),
       unitSystem: state.unitSystem,
@@ -7210,22 +7667,28 @@
 
   function psvRows(t, s) {
     const o = s.selectedOrifice || {};
+    const basisTxt = s.sizingBasis === 'vendor'
+      ? `Vendor-Rated Actual Area (${t.vendorModel || 'Certified'})`
+      : 'API 526 Standard Effective Area';
     return [
+      R('Software version', `PSVCalc Pro v${E.APP_VERSION || '2.4.0'} (${E.APP_RELEASE_DATE || '2026-11-30'})`, 'text', 0, 'Verified against live benchmark suite'),
       R('PSV tag / service', `${t.tagNumber} — ${t.service || ''}`, 'text', 0, t.pidNumber || ''),
       R('Protected equipment', t.equipmentProtected || '—'),
       R('Governing scenario', scenarioLabel(t.governingScenarioKey), 'text', 0, 'API 521 §4 (overpressure causes)'),
       R('Fluid phase', String(t.fluidPhase || '').toUpperCase(), 'text', 0, t.fluidPhase === 'liquid' ? `ρ = ${fx(t.rhoLiqKgM3, 1)} kg/m³, μ = ${t.viscCp} cP` : `MW = ${t.mw}, k = ${t.k}, Z = ${t.z}`),
       R('Required relief rate W', t.flowRateKgHr, 'flow', 0, 'Relief load from API 521 scenario'),
       R('Set pressure P_set', t.setPressureBarg, 'pressG', 2, 'Set ≤ MAWP', 1),
-      R('Allowable overpressure', t.overpressurePct, 'pct', 0, 'Accumulation 10 / 16 / 21 % (ASME VIII-1, API 520-1)'),
+      R('Allowable overpressure', t.overpressurePct, 'pct', 1, 'Accumulation 3 / 10 / 16 / 21 % or custom (ASME I / VIII-1, API 520-1)'),
       R('Relieving pressure P₁', s.P1_bara, 'pressA', 3, 'P₁ = P_set + ΔP_over + P_atm', 2),
       R('Total backpressure', s.P_backBarg, 'pressG', 2, 'Superimposed + built-up', 1),
       R('Flow regime', s.flowRegime || '—', 'text', 0, Number.isFinite(s.Pcf_bara) ? `P_cf = ${fmtPressA(s.Pcf_bara, 3)} (API 520-1 critical-flow ratio)` : ''),
+      R('Sizing basis', basisTxt, 'text', 0, s.kdIsCustom ? 'Custom vendor-certified Kd applied' : 'Preliminary API 520 effective Kd'),
       R('Kd / Kb / Kc / Kv', `${fx(s.Kd, 3)} / ${fx(s.Kb, 3)} / ${fx(s.Kc, 2)} / ${fx(s.Kv, 3)}`, 'text', 0, 'API 520-1 §5.6–5.9 correction factors'),
-      R('Required effective area A_req', s.reqAreaMm2, 'area', 1, 'API 520-1 §5.6 gas · §5.7 steam · §5.8 liquid · §5.9/Annex C two-phase', 4),
-      R('Selected API 526 orifice', `${o.letter || '—'} — ${Number.isFinite(o.areaMm2) ? fmtArea(o.areaMm2) : '—'} (${o.inletOutFlange || ''})`, 'text', 0, 'API 526 effective orifice areas'),
-      R('Rated capacity', s.ratedCapacityKgHr, 'flow', 0, 'W × A_526 / A_req'),
-      R('Orifice utilisation', s.ratedCapacityKgHr > 0 ? (t.flowRateKgHr / s.ratedCapacityKgHr) * 100 : NaN, 'pct', 1, 'W / W_rated')
+      R('Required area A_req', s.reqAreaMm2, 'area', 1, 'API 520-1 §5.6 gas · §5.7 steam · §5.8 liquid · §5.9/Annex C two-phase', 4),
+      R(s.sizingBasis === 'vendor' ? 'Vendor-rated orifice' : 'Selected API 526 orifice', `${o.letter || '—'} — ${Number.isFinite(o.areaMm2) ? fmtArea(o.areaMm2) : '—'} (${o.inletOutFlange || ''})`, 'text', 0, s.sizingBasis === 'vendor' ? 'Manufacturer actual area' : 'API 526 effective orifice areas'),
+      R('Rated capacity', s.ratedCapacityKgHr, 'flow', 0, 'W × A_avail / A_req'),
+      R('Orifice utilisation', s.ratedCapacityKgHr > 0 ? (t.flowRateKgHr / s.ratedCapacityKgHr) * 100 : NaN, 'pct', 1, 'W / W_rated'),
+      R('Engineering notice', E.ENGINEERING_DISCLAIMER || 'Preliminary sizing only — verify final design with manufacturer-certified data and Engineer of Record.', 'text', 0, 'Preliminary sizing disclaimer')
     ];
   }
   function hydRows(t, h) {
@@ -7309,6 +7772,8 @@
         r.sizing.selectedOrifice.letter, n(r.sizing.selectedOrifice.areaMm2, 1), r.sizing.selectedOrifice.inletOutFlange,
         item.inletNps, n(r.hyd.inlet.lossPctOfSet, 2), item.outletNps, n(r.hyd.outlet.totalBackPctOfSet, 2), n(r.hyd.outlet.machNumber, 3)]);
     });
+    reg.push([]);
+    reg.push(['Generated by', `PSVCalc Pro v${E.APP_VERSION || '2.4.0'} (${E.APP_RELEASE_DATE || '2026-11-30'})`, E.ENGINEERING_DISCLAIMER || 'Preliminary sizing only.']);
     const tk = [['Tool / Parameter', 'Value', 'Units', 'Standard']];
     const bold = [0];
     const sums = window.PSVTools ? window.PSVTools.allSummaries() : [];
@@ -7804,7 +8269,7 @@
         <div class="rpt-cover-band">
           <div class="rpt-brand">PSV</div>
           <div>
-            <div class="rpt-cover-app">PSVCalc Pro · Process Engineering Calculation Sheet</div>
+            <div class="rpt-cover-app">PSVCalc Pro v${e(E.APP_VERSION || '2.4.0')} · Process Engineering Calculation Sheet</div>
             <h1 class="rpt-cover-title">${e(meta.title)}</h1>
             <div class="rpt-cover-sub">${e(t.tagNumber)} — ${e(t.service || '')}</div>
           </div>
@@ -7814,7 +8279,7 @@
           <tr><th>Client</th><td>${e(meta.client)}</td><th>Revision</th><td class="mono">${e(meta.rev)}</td></tr>
           <tr><th>Equipment</th><td>${e(t.equipmentProtected || '')}</td><th>Date</th><td class="mono">${e(meta.date)}</td></tr>
           <tr><th>P&amp;ID</th><td>${e(t.pidNumber || '')}</td><th>Units</th><td>${isUSC() ? 'US Customary' : 'SI / Metric'}</td></tr>
-          <tr><th>Discipline</th><td>Process</td><th>Sections</th><td>${toc.length}</td></tr>
+          <tr><th>Software</th><td class="mono">PSVCalc Pro v${e(E.APP_VERSION || '2.4.0')}</td><th>Sections</th><td>${toc.length}</td></tr>
         </table>
         <table class="rpt-signoff">
           <thead><tr><th></th><th>Name</th><th>Signature</th><th>Date</th></tr></thead>
@@ -7826,7 +8291,7 @@
         </table>
         <h3 class="rpt-h3">Revision history</h3>
         ${tableHtml(['Rev', 'Date', 'Description', 'Prepared', 'Checked', 'Approved'], meta.revisions.map(r => [r.rev, r.date, r.desc, r.by, r.chk, r.app]), 'rpt-revtable')}
-        <p class="rpt-disclaimer">Computer-generated by PSVCalc Pro. Screening/preliminary methods are identified in the Assumptions section. Results shall be independently checked before use for design, procurement or construction.</p>
+        <p class="rpt-disclaimer"><strong>Engineering Disclaimer (PSVCalc Pro v${e(E.APP_VERSION || '2.4.0')}):</strong> ${e(E.ENGINEERING_DISCLAIMER || 'Preliminary sizing only. Results shall be independently checked before use for design, procurement, or construction.')}</p>
       </section>
       <section class="rpt-toc">
         <h2 class="rpt-h2">Table of Contents</h2>
@@ -7867,9 +8332,9 @@
       document.head.appendChild(style);
     }
     style.textContent = `@page { size: A4; margin: 15mm 13mm 17mm 13mm;
-      @top-left { content: ${cssStr(`PSVCalc Pro — ${meta.title}`)}; font: 7.5pt sans-serif; color: #475569; }
+      @top-left { content: ${cssStr(`PSVCalc Pro v${E.APP_VERSION || '2.4.0'} — ${meta.title}`)}; font: 7.5pt sans-serif; color: #475569; }
       @top-right { content: ${cssStr(meta.project)}; font: 7.5pt sans-serif; color: #475569; }
-      @bottom-left { content: ${cssStr(`Doc. No. ${meta.docNo}  ·  Rev. ${meta.rev}`)}; font: 7.5pt sans-serif; color: #334155; }
+      @bottom-left { content: ${cssStr(`PSVCalc Pro v${E.APP_VERSION || '2.4.0'} · Doc. No. ${meta.docNo} · Rev. ${meta.rev} (Preliminary Sizing Only)`)}; font: 7pt sans-serif; color: #334155; }
       @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 7.5pt sans-serif; color: #334155; } }`;
     document.body.classList.add('report-printing');
     return info;
@@ -7978,6 +8443,48 @@
     window.addEventListener('pagehide', () => { if (autosaveTimer) { clearTimeout(autosaveTimer); saveWorkspaceNow(); } });
   }
 
+  // ---- Live Validation Record & Changelog Section (v2.4.0) -----------------
+  function renderValidationSection() {
+    const tbody = document.getElementById('validationBenchmarksTbody');
+    const badge = document.getElementById('validationSummaryBadge');
+    const verEl = document.getElementById('validationVersionLabel');
+    const clEl = document.getElementById('versionChangelogList');
+    if (verEl) verEl.textContent = `v${E.APP_VERSION || '2.4.0'} (${E.APP_RELEASE_DATE || '2026-11-30'})`;
+
+    if (tbody && typeof E.runValidationBenchmarks === 'function') {
+      const cvTool = window.PSVTools && window.PSVTools.get('control-valve');
+      const results = E.runValidationBenchmarks(cvTool);
+      const passed = results.filter(r => r.pass).length;
+      const total = results.length;
+      if (badge) {
+        badge.className = `status-badge ${passed === total ? 'status-pass' : 'status-fail'}`;
+        badge.textContent = `${passed}/${total} PASS · Live Browser Verified`;
+      }
+      tbody.innerHTML = results.map((r, i) => `
+        <tr>
+          <td><strong>${i + 1}. ${escapeHtml(r.name)}</strong></td>
+          <td class="mono" style="font-size:0.71rem;">${escapeHtml(r.standard)}</td>
+          <td style="font-size:0.72rem;color:var(--text-secondary);">${escapeHtml(r.inputsSummary)}</td>
+          <td class="mono" style="font-size:0.72rem;">${escapeHtml(r.expectedText)}</td>
+          <td class="mono" style="font-size:0.72rem;font-weight:700;">${escapeHtml(r.computedText)}</td>
+          <td class="mono" style="font-size:0.72rem;">${Number.isFinite(r.diffPct) ? `${r.diffPct >= 0 ? '+' : ''}${r.diffPct.toFixed(2)}%` : '—'}</td>
+          <td><span class="status-badge ${r.pass ? 'status-pass' : 'status-fail'}">${r.pass ? 'PASS' : 'FAIL'}</span></td>
+        </tr>
+      `).join('');
+    }
+
+    if (clEl && Array.isArray(E.VERSION_CHANGELOG)) {
+      clEl.innerHTML = E.VERSION_CHANGELOG.map(entry => `
+        <div style="margin-bottom:0.55rem;">
+          <div class="mono" style="font-weight:700;color:var(--accent-primary);">v${escapeHtml(entry.version)} · ${escapeHtml(entry.date)}</div>
+          <ul style="margin:0.2rem 0 0 1.1rem;padding:0;line-height:1.5;">
+            ${(entry.highlights || entry.notes || []).map(n => `<li>${escapeHtml(n)}</li>`).join('')}
+          </ul>
+        </div>
+      `).join('');
+    }
+  }
+
   // Boot application
   document.addEventListener('DOMContentLoaded', () => {
     loadRegisterFromStorage();
@@ -7996,5 +8503,15 @@
     else recomputeAll();
     autosaveReady = true;
     if (/^#[sj]=/.test(window.location.hash || '')) handleSharedHash(window.location.hash);
+
+    // Live Validation & Changelog section
+    renderValidationSection();
+    const btnRerunVal = document.getElementById('btnRerunValidation');
+    if (btnRerunVal) {
+      btnRerunVal.addEventListener('click', () => {
+        renderValidationSection();
+        showToast('Live benchmark suite re-verified.', 'ok');
+      });
+    }
   });
 })();

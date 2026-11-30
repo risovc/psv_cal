@@ -141,7 +141,7 @@
             "name": "How is two-phase flashing flow sized using the Leung Omega (ω) parameter?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Using API 520 Part I Annex C (DIERS Leung homogeneous equilibrium method), the compressibility parameter omega = alpha_0 + (rho_0 * Cp * T_0 * P_0 / (lambda * rho_v0)^2) characterizes flashing propensity inside the nozzle. From omega, the critical pressure ratio eta_c and dimensionless mass flux G* determine the two-phase mass flux G_tp (kg/m2.s) and required orifice area A_req."
+              "text": "Following API 520 Part I Annex C (DIERS Leung homogeneous equilibrium method), the full saturated compressibility parameter is omega = alpha_0 + (1 - alpha_0) * (rho_0 * Cp,l * T_0 * P_0) / (v_0 * (h_fg / v_fg)^2) — equivalently x_0*v_g0/v_0 + (Cp,l*T_0*P_0/v_0)*((v_g0 - v_l0)/h_fg)^2, which simplifies to alpha_0 + rho_0*Cp*T_0*P_0/(lambda*rho_v0)^2 when v_g0 >> v_l0. From omega and inlet mixture density rho_0 = 1/v_0, the critical pressure ratio eta_c and dimensionless mass flux G* determine G_tp (kg/m2.s) and required orifice area A_req."
             }
           },
           {
@@ -149,7 +149,7 @@
             "name": "How do you calculate pump NPSHa and verify API 610 hydraulic compliance?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Available Net Positive Suction Head (NPSHa) is calculated at the pump suction flange as NPSHa = (P_suction_abs - P_vapor_abs) * 10^5 / (rho * g) in meters of liquid head. Per API 610, NPSHa must exceed vendor NPSHr by at least max(1.0 m, 1.1 * NPSHr) to prevent impeller cavitation, while control valve pressure drop allocation is verified against dynamic friction loss and choked flow factor FL per IEC 60534."
+              "text": "Available Net Positive Suction Head (NPSHa) is calculated at the pump suction flange as NPSHa = (P_suction_abs - P_vapor_abs) * 10^5 / (rho * g) in meters of liquid head. Per API 610 / EPC practice, NPSHa must satisfy NPSHa >= NPSHr + max(1.0 m, 0.10 * NPSHr) (equivalently max(NPSHr + 1.0 m, 1.10 * NPSHr)) to prevent impeller cavitation, while control valve pressure drop allocation is verified against dynamic friction loss and choked flow factor FL per IEC 60534."
             }
           }
         ]
@@ -171,6 +171,7 @@
           <h1>
             PSV Calculator <span class="brand-name-sub">· PSVCalc Pro</span>
             <span class="std-badge">API 521 · 520 · 526 · 610 · 14E</span>
+            <a href="#validation-section" id="btnJumpValidation" class="version-pill" title="View v2.4.0 live benchmark validation record &amp; changelog">v2.4.0 · Validated</a>
           </h1>
           <div class="brand-subtitle">Free online PSV &amp; relief valve sizing calculator (API 520 / 521 / 526) with pump NPSH, vessel sizing &amp; IPDS datasheets</div>
         </div>
@@ -709,13 +710,25 @@
                 </div>
                 <div class="field-group" style="margin-bottom:0;">
                   <label class="field-label" for="inpPidRefFile"><span>Upload P&amp;ID PDF / JSON / Image</span><span class="field-sym">.pdf/.json</span></label>
-                  <div style="display:flex;gap:0.4rem;align-items:center;">
-                    <input type="file" id="inpPidRefFile" accept=".pdf,.json,.png,.jpg,.jpeg,.webp,.txt" style="font-size:0.73rem;flex:1;padding:0.28rem;border:1px solid var(--border-subtle);border-radius:var(--radius-sm);background:var(--bg-surface);color:var(--text-primary);" />
+                  <div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;">
+                    <input type="file" id="inpPidRefFile" accept=".pdf,.json,.png,.jpg,.jpeg,.webp,.txt" style="font-size:0.73rem;flex:1;min-width:140px;padding:0.28rem;border:1px solid var(--border-subtle);border-radius:var(--radius-sm);background:var(--bg-surface);color:var(--text-primary);" />
+                    <button type="button" class="btn btn-secondary" id="btnAnalyzePidLocal" style="padding:0.36rem 0.62rem;font-size:0.72rem;white-space:nowrap;" title="Screen scenarios locally in your browser without sending any file to an AI provider">
+                      ⚙ Local Screen
+                    </button>
                     <button type="button" class="btn btn-primary" id="btnAnalyzePidGemini" style="padding:0.38rem 0.7rem;font-size:0.74rem;white-space:nowrap;">
                       ✦ Analyze P&amp;ID with Gemini
                     </button>
                   </div>
                 </div>
+              </div>
+              <div class="pid-privacy-notice" id="pidPrivacyNotice">
+                <div>
+                  <strong>Privacy &amp; Confidentiality Notice:</strong> <code class="mono">.json</code> / <code class="mono">.txt</code> files and the <em>Local Screen</em> engine run <strong>100% locally in your browser</strong>. Clicking <em>Analyze P&amp;ID with Gemini</em> transmits any attached P&amp;ID file/image, notes, and boundary JSON via <code class="mono">/api/ask-psv</code> to Google's Gemini API for one-time analysis; PSVCalc Pro does <strong>not</strong> store or log uploaded files on any server. Do not upload confidential client P&amp;IDs without authorization.
+                </div>
+                <label class="pid-consent-label" for="chkPidAiConsent">
+                  <input type="checkbox" id="chkPidAiConsent" />
+                  <span>I confirm this P&amp;ID / note is cleared to be sent to the external Gemini AI service for analysis.</span>
+                </label>
               </div>
               <div style="margin-top:0.5rem;">
                 <label class="field-label" for="inpPidNotesText" style="margin-bottom:0.2rem;">
@@ -1096,8 +1109,8 @@
                 <div class="field-group" id="fgMw">
                   <label class="field-label" for="inpMw"><span>Molecular Weight</span><span class="field-sym">M</span></label>
                   <div class="input-with-unit">
-                    <input type="number" id="inpMw" step="0.01" min="2" value="38.5" />
-                    <span class="unit-addon">kg/kmol</span>
+                    <input type="number" id="inpMw" step="0.01" min="0.1" value="38.5" />
+                    <span class="unit-addon" data-unit-type="mw">kg/kmol</span>
                   </div>
                 </div>
 
@@ -1112,24 +1125,25 @@
                 <div class="field-group" id="fgZ">
                   <label class="field-label" for="inpZ"><span>Compressibility Factor</span><span class="field-sym">Z</span></label>
                   <div class="input-with-unit">
-                    <input type="number" id="inpZ" step="0.01" min="0.1" max="2.0" value="0.88" />
+                    <input type="number" id="inpZ" step="0.01" min="0.05" max="2.5" value="0.88" />
                     <span class="unit-addon">dim.</span>
                   </div>
                 </div>
 
                 <div class="field-group" id="fgRhoLiq">
-                  <label class="field-label" for="inpRhoLiq"><span>Liquid / Inlet Density</span><span class="field-sym">ρ</span></label>
+                  <label class="field-label" for="inpRhoLiq"><span id="lblRhoLiqText">Liquid Density</span><span class="field-sym" id="symRhoLiq">ρ</span></label>
                   <div class="input-with-unit">
-                    <input type="number" id="inpRhoLiq" step="0.5" min="20" value="780.0" />
-                    <span class="unit-addon" data-unit-type="density">kg/m³</span>
+                    <input type="number" id="inpRhoLiq" step="0.5" min="0.01" value="780.0" />
+                    <span class="unit-addon" id="addonRhoLiq" data-unit-type="density">kg/m³</span>
                   </div>
+                  <div id="rhoLiqHint" class="field-hint" style="display:none;"></div>
                 </div>
 
                 <div class="field-group" id="fgVisc">
                   <label class="field-label" for="inpVisc"><span>Dynamic Viscosity</span><span class="field-sym">μ</span></label>
                   <div class="input-with-unit">
                     <input type="number" id="inpVisc" step="0.005" min="0.001" value="0.015" />
-                    <span class="unit-addon">cP</span>
+                    <span class="unit-addon" data-unit-type="visc">mPa·s (cP)</span>
                   </div>
                 </div>
 
@@ -1144,7 +1158,7 @@
                 <div class="field-group" id="fgOmega" style="display:none;">
                   <label class="field-label" for="inpOmega"><span>Leung Omega Parameter</span><span class="field-sym">ω</span></label>
                   <div class="input-with-unit">
-                    <input type="number" id="inpOmega" step="0.01" min="0.05" max="5.0" value="0.65" />
+                    <input type="number" id="inpOmega" step="0.01" min="0.01" max="50.0" value="0.65" />
                     <span class="unit-addon">API 520 Ann.C</span>
                   </div>
                 </div>
@@ -1237,12 +1251,23 @@
               </div>
 
               <div class="form-section-title">3. Relieving Process Conditions</div>
+              <!-- Liquid Flow & Density Basis Toggle (visible only in Liquid service) -->
+              <div id="liquidFlowBasisWrap" style="display:none;margin-bottom:0.65rem;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.3rem;">
+                  <span style="font-size:0.72rem;font-weight:700;color:var(--text-secondary);">Liquid Input Basis</span>
+                  <span id="liquidBasisSummary" class="mono" style="font-size:0.71rem;color:var(--text-muted);"></span>
+                </div>
+                <div class="segmented-control" id="liquidFlowBasisGroup" role="radiogroup" aria-label="Liquid Input Basis">
+                  <button type="button" class="seg-btn active" data-lbasis="mass" id="btnLiqBasisMass">Mass Flow (W) + Density (ρ)</button>
+                  <button type="button" class="seg-btn" data-lbasis="volumetric" id="btnLiqBasisVol">Volume Flow (Q) + Specific Gravity (SG)</button>
+                </div>
+              </div>
               <div class="form-grid-2">
                 <div class="field-group">
-                  <label class="field-label" for="inpFlowRate"><span>Required Relief Rate</span><span class="field-sym">W</span></label>
+                  <label class="field-label" for="inpFlowRate"><span id="lblFlowRateText">Required Relief Rate</span><span class="field-sym" id="symFlowRate">W</span></label>
                   <div class="input-with-unit">
-                    <input type="number" id="inpFlowRate" step="10" min="1" value="28450" />
-                    <span class="unit-addon" data-unit-type="massFlow">kg/h</span>
+                    <input type="number" id="inpFlowRate" step="any" min="0.001" value="28450" />
+                    <span class="unit-addon" id="addonFlowRate" data-unit-type="massFlow">kg/h</span>
                   </div>
                 </div>
 
@@ -1265,7 +1290,7 @@
                 <div class="field-group">
                   <label class="field-label" for="inpSetPressure"><span>PSV Set Pressure (≤ MAWP)</span><span class="field-sym">P_set</span></label>
                   <div class="input-with-unit">
-                    <input type="number" id="inpSetPressure" step="0.1" min="0.1" value="22.5" />
+                    <input type="number" id="inpSetPressure" step="0.1" min="0.01" value="22.5" />
                     <span class="unit-addon" data-unit-type="pressGauge">barg</span>
                   </div>
                 </div>
@@ -1274,17 +1299,27 @@
                   <label class="field-label" for="inpOverpressurePct"><span>Allowed Overpressure</span><span class="field-sym">OP%</span></label>
                   <div class="input-with-unit">
                     <select id="inpOverpressurePct">
-                      <option value="10" selected>10% — Single PSV Non-Fire (API 520)</option>
-                      <option value="16">16% — Multiple PSVs Non-Fire</option>
+                      <option value="3">3% — ASME Sec. I Steam Boiler / Fired Vessel</option>
+                      <option value="10" selected>10% — Single PSV Non-Fire (API 520 / ASME VIII)</option>
+                      <option value="16">16% — Multiple PSVs Non-Fire (ASME VIII)</option>
                       <option value="21">21% — External Fire Exposure (API 521)</option>
+                      <option value="custom">Custom Overpressure % …</option>
                     </select>
+                  </div>
+                </div>
+
+                <div class="field-group" id="fgCustomOverpressure" style="display:none;">
+                  <label class="field-label" for="inpCustomOverpressurePct"><span>Custom Overpressure</span><span class="field-sym">OP%</span></label>
+                  <div class="input-with-unit">
+                    <input type="number" id="inpCustomOverpressurePct" step="0.5" min="0.1" max="100" value="10" />
+                    <span class="unit-addon">% of P_set</span>
                   </div>
                 </div>
 
                 <div class="field-group">
                   <label class="field-label" for="inpAtmPressure"><span>Atmospheric Pressure</span><span class="field-sym">P_atm</span></label>
                   <div class="input-with-unit">
-                    <input type="number" id="inpAtmPressure" step="0.001" min="0.5" value="1.01325" />
+                    <input type="number" id="inpAtmPressure" step="0.001" min="0.1" value="1.01325" />
                     <span class="unit-addon" data-unit-type="pressAbs">bara</span>
                   </div>
                 </div>
@@ -1306,7 +1341,7 @@
                 </div>
               </div>
 
-              <div class="form-section-title">4. Valve Construction &amp; Correction Factors</div>
+              <div class="form-section-title">4. Valve Construction, Sizing Basis &amp; Correction Factors</div>
               <div class="segmented-control" id="valveTypeGroup" style="margin-bottom:0.75rem;">
                 <button type="button" class="seg-btn" data-vtype="conventional" id="btnValveConv">Conventional</button>
                 <button type="button" class="seg-btn active" data-vtype="bellows" id="btnValveBellows">Balanced Bellows</button>
@@ -1314,6 +1349,42 @@
               </div>
 
               <div class="form-grid-2">
+                <div class="field-group">
+                  <label class="field-label" for="inpSizingBasis"><span>Orifice Sizing Basis</span><span class="field-sym">Area / Kd</span></label>
+                  <div class="input-with-unit">
+                    <select id="inpSizingBasis">
+                      <option value="api526" selected>API 526 Preliminary (Effective Area)</option>
+                      <option value="vendor">Vendor-Rated (Certified Kd &amp; Actual Area)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="field-group">
+                  <label class="field-label" for="inpKdOverride">
+                    <span>Discharge Coefficient</span>
+                    <span class="field-sym">K_d <button type="button" id="btnResetKd" class="inline-reset-btn" title="Reset Kd to API 520 phase default">Reset</button></span>
+                  </label>
+                  <div class="input-with-unit">
+                    <input type="number" id="inpKdOverride" step="0.005" min="0.05" max="1.0" value="0.975" />
+                    <span class="unit-addon" id="kdBasisTag">API def.</span>
+                  </div>
+                </div>
+
+                <div class="field-group" id="fgVendorArea" style="display:none;">
+                  <label class="field-label" for="inpVendorArea"><span>Vendor Actual Orifice Area</span><span class="field-sym">A_act</span></label>
+                  <div class="input-with-unit">
+                    <input type="number" id="inpVendorArea" step="any" min="1" value="2853" />
+                    <span class="unit-addon" data-unit-type="area">mm²</span>
+                  </div>
+                </div>
+
+                <div class="field-group" id="fgVendorModel" style="display:none;">
+                  <label class="field-label" for="inpVendorModel"><span>Vendor Valve / Orifice Ref.</span><span class="field-sym">Model</span></label>
+                  <div class="input-with-unit">
+                    <input type="text" id="inpVendorModel" placeholder="e.g. Crosby JOS-E / L" value="" />
+                  </div>
+                </div>
+
                 <div class="field-group">
                   <label class="field-label" for="inpRuptureDisc"><span>Upstream Rupture Disc?</span><span class="field-sym">K_c</span></label>
                   <div class="input-with-unit">
@@ -1338,8 +1409,8 @@
               <div class="field-group" id="fgManualKb" style="display:none;margin-top:0.65rem;">
                 <label class="field-label" for="inpManualKb"><span>Manual Vendor Backpressure Factor (Kb or Kw)</span><span class="field-sym">K_b</span></label>
                 <div class="input-with-unit">
-                  <input type="number" id="inpManualKb" step="0.01" min="0.3" max="1.0" value="1.00" />
-                  <span class="unit-addon">0.30 – 1.00</span>
+                  <input type="number" id="inpManualKb" step="0.01" min="0.05" max="1.0" value="1.00" />
+                  <span class="unit-addon">0.05 – 1.00</span>
                 </div>
               </div>
             </div>
@@ -2345,8 +2416,50 @@
           </div>
           <div class="seo-quick-links">
             <span style="color:var(--text-muted);font-weight:700;text-transform:uppercase;letter-spacing:0.04em;">Reference Guides:</span>
+            <a href="#validation-section">Live Benchmark Validation &amp; Changelog (v2.4.0)</a>
             <a href="#engineering-reference">API Standards &amp; Equations Guide</a>
             <a href="#faq-section">Process Engineering FAQ</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Validation Record & Version Changelog -->
+      <div class="panel" id="validation-section" style="margin-bottom:1.25rem;">
+        <div class="panel-header" style="flex-wrap:wrap;gap:0.6rem;">
+          <div>
+            <h2 class="panel-title" style="margin:0;font-size:0.95rem;">Validation Record &amp; Published Benchmark Verification</h2>
+            <div style="font-size:0.75rem;color:var(--text-muted);">Live in-browser verification of PSVCalc Pro <span class="mono" id="validationVersionLabel">v2.4.0</span> against published API 520 / API 521 / ASME Sec. I / IEC 60534 reference cases</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+            <span class="status-badge status-pass" id="validationSummaryBadge">Running live verification…</span>
+            <button type="button" id="btnRerunValidation" class="btn btn-secondary" style="padding:0.3rem 0.65rem;font-size:0.74rem;">↻ Re-run Live Verification</button>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="table-responsive">
+            <table class="eng-table" id="validationBenchmarksTable" style="font-size:0.76rem;">
+              <thead>
+                <tr>
+                  <th>Benchmark Case</th>
+                  <th>Standard Basis</th>
+                  <th>Key Inputs</th>
+                  <th>Reference Expected</th>
+                  <th>Live Computed</th>
+                  <th>Dev. %</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="validationBenchmarksTbody">
+                <!-- Populated live by app.js from PSVEngine.runValidationBenchmarks() -->
+              </tbody>
+            </table>
+          </div>
+          <details class="validation-changelog-box" open style="margin-top:0.9rem;">
+            <summary style="cursor:pointer;font-weight:700;font-size:0.8rem;color:var(--text-primary);">Software Version &amp; Engineering Changelog</summary>
+            <div id="versionChangelogList" style="margin-top:0.5rem;font-size:0.76rem;color:var(--text-secondary);"></div>
+          </details>
+          <div class="disclaimer-banner" style="margin-top:0.85rem;">
+            <strong>Engineering Disclaimer (Preliminary Sizing Only):</strong> PSVCalc Pro is an independent calculation and cross-check workbench intended for preliminary sizing and screening. Always verify final relief loads, orifice selection, piping hydraulics, and valve specifications against the current published editions of API 520 / 521 / 526 / 610, ASME BPVC, and IEC 60534 using manufacturer-certified discharge coefficients (<code class="mono">K_d</code>) and actual orifice areas. Final engineering responsibility rests with the Engineer of Record.
           </div>
         </div>
       </div>
@@ -2449,42 +2562,42 @@
             <div class="seo-faq-item">
               <h3>How do you size a Pressure Safety Valve (PSV) per API 520 Part I?</h3>
               <p>
-                Under <strong><a href="https://www.psvshop.ir/wp-content/uploads/2022/03/API-520-I.pdf" target="_blank" rel="noopener noreferrer">API 520 Part I</a> (10th Edition)</strong>, PSV orifice sizing calculates the required effective discharge area (<code class="mono">A_req</code>) at the absolute relieving pressure <code class="mono">P_1 = P_set × (1 + overpressure) + P_atm</code>. For gas or vapor service, the solver checks whether downstream total backpressure <code class="mono">P_2 ≤ P_cf</code> (critical choked flow) or <code class="mono">P_2 &gt; P_cf</code> (subcritical flow using <code class="mono">F_2</code>), applies discharge (<code class="mono">K_d</code>), backpressure (<code class="mono">K_b</code>), and rupture disc (<code class="mono">K_c</code>) factors, and selects the next larger standard <strong>API 526</strong> orifice letter.
+                Under <strong><a href="https://www.apiwebstore.org/standards/520pt1" target="_blank" rel="noopener noreferrer">API 520 Part I</a> (10th Edition, API Publications Store)</strong>, PSV orifice sizing calculates the required effective discharge area (<code class="mono">A_req</code>) at the absolute relieving pressure <code class="mono">P_1 = P_set × (1 + overpressure) + P_atm</code>. For gas or vapor service, the solver checks whether downstream total backpressure <code class="mono">P_2 ≤ P_cf</code> (critical choked flow) or <code class="mono">P_2 &gt; P_cf</code> (subcritical flow using <code class="mono">F_2</code>), applies discharge (<code class="mono">K_d</code>), backpressure (<code class="mono">K_b</code>), and rupture disc (<code class="mono">K_c</code>) factors, and selects the next larger standard <strong>API 526</strong> orifice letter (or evaluates a vendor-certified actual orifice area).
               </p>
             </div>
 
             <div class="seo-faq-item">
               <h3>Why does API 520 Part II limit PSV inlet pressure loss to 3% of set pressure?</h3>
               <p>
-                <strong><a href="https://www.psvshop.ir/wp-content/uploads/2022/03/API-520-II.pdf" target="_blank" rel="noopener noreferrer">API 520 Part II</a> §7.3</strong> stipulates that the total non-recoverable frictional pressure loss from the protected vessel nozzle to the PSV inlet flange must not exceed <strong>3% of the gauge set pressure</strong> when evaluated at the valve's rated capacity (<code class="mono">W_rated</code>). Excessive inlet pressure drop causes violent rapid opening and reseating cycles known as <em>valve chatter</em>, which rapidly damages seating surfaces and mechanical joints.
+                <strong><a href="https://www.apiwebstore.org/standards/520pt2" target="_blank" rel="noopener noreferrer">API 520 Part II</a> §7.3 (API Publications Store)</strong> stipulates that the total non-recoverable frictional pressure loss from the protected vessel nozzle to the PSV inlet flange must not exceed <strong>3% of the gauge set pressure</strong> when evaluated at the valve's rated capacity (<code class="mono">W_rated</code>). Excessive inlet pressure drop causes violent rapid opening and reseating cycles known as <em>valve chatter</em>, which rapidly damages seating surfaces and mechanical joints.
               </p>
             </div>
 
             <div class="seo-faq-item">
               <h3>When should you select a balanced bellows or pilot-operated PRV instead of a conventional PSV?</h3>
               <p>
-                A <strong>conventional spring-loaded PSV</strong> is suitable only when built-up backpressure does not exceed allowable overpressure (10% for non-fire contingencies, 21% for external fire) and superimposed backpressure is constant. When total backpressure sits between <strong>10% and 50% of set pressure</strong> or flare header pressure fluctuates, a <strong>balanced-bellows PRV</strong> is required (applying API 520 Fig. 30 <code class="mono">K_b</code> or Fig. 32 <code class="mono">K_w</code> capacity derating). Above 50% backpressure or when operating pressure is within 5% of set pressure, a <strong>pilot-operated PRV</strong> is selected.
+                A <strong>conventional spring-loaded PSV</strong> is suitable only when built-up backpressure does not exceed allowable overpressure (e.g., 3% for ASME Sec. I boilers, 10% for non-fire contingencies, 21% for external fire) and superimposed backpressure is constant. When total backpressure sits between <strong>10% and 50% of set pressure</strong> or flare header pressure fluctuates, a <strong>balanced-bellows PRV</strong> is required (applying API 520 Fig. 30 <code class="mono">K_b</code> or Fig. 32 <code class="mono">K_w</code> capacity derating). Above 50% backpressure or when operating pressure is above 90% of set pressure, a <strong>pilot-operated PRV</strong> is selected.
               </p>
             </div>
 
             <div class="seo-faq-item">
               <h3>How is external pool fire relief load calculated under API 521?</h3>
               <p>
-                Per <strong><a href="https://eballotprodstorage.blob.core.windows.net/eballotscontainer/521_e9-WI_11-20250610.pdf" target="_blank" rel="noopener noreferrer">API 521</a> §4.4.13</strong>, heat absorption for liquid-wetted vessels exposed to an open pool fire up to 7.62 m (25 ft) above grade is <code class="mono">Q = 43,200 · F · A_ws^0.82</code> Watts when prompt firefighting and drainage exist, or <code class="mono">Q = 70,900 · F · A_ws^0.82</code> Watts where drainage is inadequate. Here <code class="mono">A_ws</code> is the wetted internal surface area in m² and <code class="mono">F</code> is the fireproofing environmental credit factor. Dividing <code class="mono">Q</code> by the latent heat of vaporization (<code class="mono">λ</code>) gives the required vapor relief mass flow <code class="mono">W</code>.
+                Per <strong><a href="https://www.apiwebstore.org/standards/521" target="_blank" rel="noopener noreferrer">API 521</a> §4.4.13 (API Publications Store)</strong>, heat absorption for liquid-wetted vessels exposed to an open pool fire up to 7.62 m (25 ft) above grade is <code class="mono">Q = 43,200 · F · A_ws^0.82</code> Watts when prompt firefighting and drainage exist, or <code class="mono">Q = 70,900 · F · A_ws^0.82</code> Watts where drainage is inadequate. Here <code class="mono">A_ws</code> is the wetted internal surface area in m² and <code class="mono">F</code> is the fireproofing environmental credit factor. Dividing <code class="mono">Q</code> by the latent heat of vaporization (<code class="mono">λ</code>) gives the required vapor relief mass flow <code class="mono">W</code>.
               </p>
             </div>
 
             <div class="seo-faq-item">
               <h3>How is two-phase flashing flow sized using the Leung Omega (ω) parameter?</h3>
               <p>
-                Following <strong>API 520 Part I Annex C (DIERS Leung homogeneous equilibrium method)</strong>, the dimensionless compressibility parameter <code class="mono">ω = α_0 + (ρ_0 · C_p · T_0 · P_0) / (λ · ρ_v0)²</code> combines inlet void fraction and subcooled/saturated thermal flashing propensity inside the nozzle. From <code class="mono">ω</code>, the critical pressure ratio <code class="mono">η_c</code> and two-phase mass flux <code class="mono">G_tp</code> (<code class="mono">kg/m²·s</code>) determine the required orifice area.
+                Following <strong>API 520 Part I Annex C (DIERS Leung homogeneous equilibrium method)</strong>, the full saturated compressibility parameter is <code class="mono">ω = x_0·v_g0/v_0 + (C_p,l·T_0·P_0/v_0)·((v_g0 − v_l0)/h_fg)²</code> (which reduces to the low-pressure approximation <code class="mono">α_0 + ρ_0·C_p,l·T_0·P_0/(h_fg·ρ_v0)²</code> when <code class="mono">v_g0 ≫ v_l0</code>). Using <code class="mono">ω</code> and the homogeneous <em>inlet mixture density</em> <code class="mono">ρ_0 = 1/v_0</code> (equal to liquid density only for a saturated liquid inlet), the critical pressure ratio <code class="mono">η_c</code> and two-phase mass flux <code class="mono">G_tp</code> (<code class="mono">kg/m²·s</code>) determine the required orifice area.
               </p>
             </div>
 
             <div class="seo-faq-item">
               <h3>How do you calculate pump NPSHa and verify API 610 hydraulic compliance?</h3>
               <p>
-                Available Net Positive Suction Head (<code class="mono">NPSHa</code>) at the pump suction nozzle is computed as <code class="mono">NPSHa = (P_suction,abs − P_vapor,abs) × 10⁵ / (ρ · g)</code> in meters of liquid head. Per <strong><a href="https://energy-steel.com/wp-content/uploads/2024/12/API-610.pdf" target="_blank" rel="noopener noreferrer">API 610</a></strong>, <code class="mono">NPSHa</code> must exceed vendor <code class="mono">NPSHr</code> by at least <code class="mono">max(1.0 m, 1.10 × NPSHr)</code> to prevent cavitation, while downstream control valve differential pressure is checked against dynamic friction and liquid pressure recovery factor <code class="mono">F_L</code> per <strong>IEC 60534</strong>.
+                Available Net Positive Suction Head (<code class="mono">NPSHa</code>) at the pump suction nozzle is computed as <code class="mono">NPSHa = (P_suction,abs − P_vapor,abs) × 10⁵ / (ρ · g)</code> in meters of liquid head. Per <strong><a href="https://www.apiwebstore.org/standards/610" target="_blank" rel="noopener noreferrer">API 610</a> (API Publications Store)</strong> and EPC practice, <code class="mono">NPSHa</code> must satisfy <code class="mono">NPSHa ≥ NPSHr + max(1.0 m, 0.10 × NPSHr)</code> (equivalently <code class="mono">max(NPSHr + 1.0 m, 1.10 × NPSHr)</code>) to prevent cavitation, while downstream control valve differential pressure is checked against dynamic friction and liquid pressure recovery factor <code class="mono">F_L</code> per <strong>IEC 60534</strong>.
               </p>
             </div>
           </div>
@@ -2501,10 +2614,13 @@
     <div class="app-footer-inner">
       <div>
         <div style="font-weight:800;color:var(--text-primary);font-size:0.86rem;margin-bottom:0.25rem;">
-          PSVCalc Pro — Process Pressure Relief, Flare Hydraulics &amp; Centrifugal Pump Workbench
+          PSVCalc Pro <span class="mono" style="font-size:0.75rem;color:var(--accent-primary);">v2.4.0</span> — Process Pressure Relief, Flare Hydraulics &amp; Centrifugal Pump Workbench
         </div>
         <div>
-          Built for Chemical &amp; Process Engineers · Standards: API 521 (7th Ed.) · API 520 Part I (10th Ed.) · API 520 Part II (7th Ed.) · API 526 (7th Ed.) · API 610 · API RP 14E · IEC 60534
+          Built for Chemical &amp; Process Engineers · Standards: API 521 (7th Ed.) · API 520 Part I (10th Ed.) · API 520 Part II (7th Ed.) · API 526 (7th Ed.) · API 610 · API RP 14E · IEC 60534 · ASME BPVC
+        </div>
+        <div class="footer-disclaimer">
+          <strong>Engineering Disclaimer:</strong> Preliminary sizing and independent cross-check tool only. Verify all calculations against current official API / ASME / IEC standards and vendor-certified data. Final design responsibility rests with the Engineer of Record.
         </div>
         <div style="margin-top:0.35rem;font-size:0.78rem;color:var(--text-secondary);">
           ⚡ Crafted with precision for process engineers by <a href="https://www.linkedin.com/in/satarupa-bhattacharya-89420122a/" target="_blank" rel="noopener noreferrer" style="color:var(--accent-primary);font-weight:700;text-decoration:underline;text-underline-offset:2px;">Satarupa Bhattacharya</a>
@@ -2519,6 +2635,7 @@
         <a href="#tab-ipds" data-tab-link="tab-ipds">Step 5: Printable IPDS</a>
         <a href="#tab-register" data-tab-link="tab-register">Step 6: EPC Tag Register</a>
         <a href="#tab-plant3d" data-tab-link="tab-plant3d">Step 8: 3D Plant Simulation</a>
+        <a href="#validation-section">Validation &amp; Benchmarks</a>
         <a href="#engineering-reference">Standards Reference</a>
         <a href="#faq-section">Engineering FAQ</a>
         <a href="sitemap.xml">XML Sitemap</a>
@@ -2529,11 +2646,14 @@
   <!-- ====================================================================
        "ASK PSV" — API STANDARDS GROUNDED AI COPILOT DRAWER & LAUNCHER
        ==================================================================== -->
-  <button type="button" id="askPsvFloatingBtn" class="ask-psv-fab no-print" aria-label="Open Ask PSV AI Standards Copilot">
-    <span class="ask-psv-dot" aria-hidden="true"></span>
-    <span class="ask-psv-fab-title">Ask PSV</span>
-    <span class="ask-psv-fab-sub">API 520 · 521 · 610 AI</span>
-  </button>
+  <div class="ask-psv-fab-wrap fab-hidden no-print" id="askPsvFabWrap">
+    <button type="button" id="askPsvFloatingBtn" class="ask-psv-fab" aria-label="Open Ask PSV AI Standards Copilot">
+      <span class="ask-psv-dot" aria-hidden="true"></span>
+      <span class="ask-psv-fab-title">Ask PSV</span>
+      <span class="ask-psv-fab-sub">AI</span>
+    </button>
+    <button type="button" id="btnDismissAskPsvFab" class="ask-psv-fab-dismiss" title="Hide floating Ask PSV button (still available in top header)" aria-label="Hide floating Ask PSV button">&times;</button>
+  </div>
 
   <aside id="askPsvDrawer" class="ask-psv-drawer no-print" aria-label="Ask PSV — API Standards AI Copilot" aria-hidden="true">
     <div class="ask-psv-header">
