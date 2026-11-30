@@ -88,10 +88,18 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
      const ps=document.getElementById('presetTagSelect'); ps.value='PSV-1001A'; ps.dispatchEvent(new Event('change')); await new Promise(r=>setTimeout(r,140));` +
     click('#navTabScenarios') +
     `return eqOk && document.querySelectorAll('#scenarioSummaryTbody tr').length === 10;`);
-  await step('P&ID Gemini Flash Analysis (/api/ask-psv mode=pid_scenario_id) evaluates P&ID system & renders AI findings banner',
+  await step('P&ID Privacy Consent Gate blocks unconsented AI upload, Local Screening works offline, and Consented Gemini Analysis succeeds',
+    `const chk = document.getElementById('chkPidAiConsent'); chk.checked = false; chk.dispatchEvent(new Event('change'));` +
     click('#btnAnalyzePidGemini') +
-    `for(let i=0;i<60;i++){ await new Promise(r=>setTimeout(r,250)); if(document.getElementById('pidAiAnalysisBanner').style.display !== 'none') break; }
-     const b = document.getElementById('pidAiAnalysisBanner'); return b && b.style.display !== 'none' && b.innerText.includes('P&ID Scenario Identification Report') ? b.innerText.slice(0, 90).replace(/\\n+/g, ' ') + '...' : false;`);
+    `const toastEl = document.getElementById('psvToast');
+     const blocked = toastEl && !toastEl.hidden && toastEl.innerText.toLowerCase().includes('consent');` +
+    click('#btnAnalyzePidLocal') +
+    `const localTxt = document.getElementById('pidAiAnalysisBanner').innerText;
+     const localOk = document.getElementById('pidAiAnalysisBanner').style.display !== 'none' && /offline|no data sent/i.test(localTxt);
+     chk.checked = true; chk.dispatchEvent(new Event('change'));` +
+    click('#btnAnalyzePidGemini') +
+    `for(let i=0;i<80;i++){ await new Promise(r=>setTimeout(r,250)); if(document.getElementById('pidAiAnalysisBanner').innerText.includes('P&ID Scenario Identification Report') && !/no data sent/i.test(document.getElementById('pidAiAnalysisBanner').innerText)) break; }
+     const b = document.getElementById('pidAiAnalysisBanner'); return blocked && localOk && b && b.style.display !== 'none' && b.innerText.includes('P&ID Scenario Identification Report') ? 'Consent gate + local offline + consented AI OK' : false;`);
   for (const sc of ['fire_liquid', 'fire_gas', 'blocked_outlet', 'cv_failure', 'thermal_expansion', 'tube_rupture', 'abnormal_heat', 'gas_blowby', 'fire_supercritical', 'column_unbalanced']) {
     await step(`Scenario ${sc} renders bespoke SVG + form + trace`, click(`[data-scenario="${sc}"]`) +
       `return !!document.querySelector('#scenarioSvgContainer svg') && document.querySelectorAll('#scenarioInputContainer input, #scenarioInputContainer select').length > 0 && document.getElementById('scenarioTraceContainer').children.length > 0 && document.querySelectorAll('#scenarioSummaryTbody tr').length === 10;`);
@@ -290,7 +298,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     click('#btnOpenAskPsv') +
     `const d = document.getElementById('askPsvDrawer'); const ctx = document.getElementById('askPsvContextBar')?.innerText || ''; const msg = document.getElementById('askPsvMessages')?.innerText || ''; return d.classList.contains('open') && ctx.includes('PSV-1001A') && msg.includes('Ask PSV') ? 'Drawer open + context bar OK' : false;`);
   await step('Ask PSV: live Gemini Flash proxy (/api/ask-psv) answers engineering query with API standard citations',
-    `document.querySelector('#askPsvPromptChips .ask-psv-chip').click(); for(let i=0;i<40;i++){ await new Promise(r=>setTimeout(r,250)); if(document.querySelectorAll('#askPsvMessages .ask-psv-msg-bot').length >= 2) break; } const bots = document.querySelectorAll('#askPsvMessages .ask-psv-msg-bot'); const last = bots[bots.length-1]?.innerText || ''; return bots.length >= 2 && (last.includes('API 520') || last.includes('PSV-1001A')) ? 'Bot replied (' + last.slice(0, 70).replace(/\\n+/g, ' ') + '...)' : false;`);
+    `document.querySelector('#askPsvPromptChips .ask-psv-chip').click(); for(let i=0;i<80;i++){ await new Promise(r=>setTimeout(r,250)); if(document.querySelectorAll('#askPsvMessages .ask-psv-msg-bot').length >= 2) break; } const bots = document.querySelectorAll('#askPsvMessages .ask-psv-msg-bot'); const last = bots[bots.length-1]?.innerText || ''; return bots.length >= 2 && (last.includes('API 520') || last.includes('PSV-1001A')) ? 'Bot replied (' + last.slice(0, 70).replace(/\\n+/g, ' ') + '...)' : false;`);
   await step('Ask PSV: strict domain guardrail refuses unrelated non-engineering queries',
     `const inp = document.getElementById('askPsvInput'); inp.value = 'Give me a chocolate cake recipe'; document.getElementById('askPsvForm').dispatchEvent(new Event('submit')); for(let i=0;i<40;i++){ await new Promise(r=>setTimeout(r,250)); if(document.querySelectorAll('#askPsvMessages .ask-psv-msg-bot').length >= 3) break; } const bots = document.querySelectorAll('#askPsvMessages .ask-psv-msg-bot'); const last = bots[bots.length-1]?.innerText || ''; document.getElementById('btnCloseAskPsv').click(); return bots.length >= 3 && last.includes('API 520') ? 'Guardrail active' : false;`);
   await step('Security: API key is NEVER exposed in client source files or DOM',
@@ -471,6 +479,126 @@ print(json.dumps({'bad':bad,'names':n,'sheets':[x in wb for x in ['Register','PS
      return relSim.sim.operatingMode === 'relief' && kpiRel.includes('RELIEVING') && relSim.streamMap['S-08'].massFlowKgHr > 1000 &&
        document.getElementById('tab-sizing').classList.contains('active') && Math.abs(tagAfter.mw - expectedMw) < 0.01
        ? 'Relief W=' + relSim.streamMap['S-08'].massFlowKgHr + ' kg/h, pushed MW=' + tagAfter.mw : false;`);
+
+  // ======================================================================
+  // R. Review Remediation v2.4.0 Verification Suite
+  // ======================================================================
+  await step('R1 Backpressure > set pressure updates Step 2 live (INVALID ΔP ≤ 0, non-stale, 0 JS errors) and recovers cleanly',
+    click('#navTabSizing') +
+    `const ps = document.getElementById('presetTagSelect'); ps.value = 'PSV-1001A'; ps.dispatchEvent(new Event('change')); await new Promise(r=>setTimeout(r,140));
+     const validArea = document.getElementById('resReqAreaPrimary').textContent;
+     const sb = document.getElementById('inpSuperBack'); const origSb = sb.value;
+     sb.value = '25'; sb.dispatchEvent(new Event('input')); await new Promise(r=>setTimeout(r,150));
+     const invLetter = document.getElementById('resOrificeLetter').textContent;
+     const invArea = document.getElementById('resReqAreaPrimary').textContent;
+     const ribArea = document.getElementById('ribbonReqArea').textContent;
+     const warnTxt = document.getElementById('sizingWarningsBanner').innerText;
+     const invCls = sb.classList.contains('input-invalid');
+     sb.value = origSb; sb.dispatchEvent(new Event('input')); await new Promise(r=>setTimeout(r,150));
+     const recArea = document.getElementById('resReqAreaPrimary').textContent;
+     const recOk = Math.abs(parseFloat(recArea) - parseFloat(validArea)) <= 0.5;
+     return invLetter === 'INVALID' && invArea === 'INVALID' && ribArea.includes('INVALID (ΔP ≤ 0)') && /backpressure/i.test(warnTxt) && invCls && recOk
+       ? 'Invalid=' + ribArea + ' -> Recovered=' + recArea : false;`);
+
+  await step('R2 Invalid T1=-300, M=0, k=0.9, W=-100, blank W, P_set=0 show accurate INVALID INPUT (no NaN×T, no wrong ΔP≤0)',
+    `const set = async (id, v) => { const e = document.getElementById(id); e.value = v; e.dispatchEvent(new Event('input')); await new Promise(r=>setTimeout(r,100)); };
+     const checks = [];
+     await set('inpRelievingTemp', '-300');
+     checks.push(document.getElementById('ribbonReqArea').textContent.includes('INVALID INPUT') && !document.body.innerText.includes('NaN × T') && /absolute zero/i.test(document.getElementById('sizingWarningsBanner').innerText));
+     await set('inpRelievingTemp', '68');
+     await set('inpMw', '0');
+     checks.push(document.getElementById('ribbonReqArea').textContent.includes('INVALID INPUT') && /molecular weight/i.test(document.getElementById('sizingWarningsBanner').innerText));
+     await set('inpMw', '38.5');
+     await set('inpK', '0.9');
+     checks.push(document.getElementById('ribbonReqArea').textContent.includes('INVALID INPUT') && /k.*must be/i.test(document.getElementById('sizingWarningsBanner').innerText));
+     await set('inpK', '1.29');
+     await set('inpFlowRate', '-100');
+     checks.push(document.getElementById('ribbonReqArea').textContent.includes('INVALID INPUT'));
+     await set('inpFlowRate', '');
+     checks.push(document.getElementById('ribbonReqArea').textContent.includes('INVALID INPUT'));
+     await set('inpFlowRate', '28450');
+     await set('inpSetPressure', '0');
+     checks.push(document.getElementById('ribbonReqArea').textContent.includes('INVALID INPUT'));
+     await set('inpSetPressure', '22.5');
+     const okRec = !document.getElementById('resReqAreaPrimary').textContent.includes('INVALID');
+     return checks.every(Boolean) && okRec ? checks.length + '/6 edge cases rejected cleanly & recovered' : false;`);
+
+  await step('R3 Operating pressure P_op >= P_set & >90% warnings fire live',
+    `const op = document.getElementById('inpOpPressure');
+     op.value = '23.0'; op.dispatchEvent(new Event('input')); await new Promise(r=>setTimeout(r,120));
+     const wHigh = document.getElementById('sizingWarningsBanner').innerText;
+     op.value = '21.0'; op.dispatchEvent(new Event('input')); await new Promise(r=>setTimeout(r,120));
+     const w90 = document.getElementById('sizingWarningsBanner').innerText;
+     op.value = '19.8'; op.dispatchEvent(new Event('input')); await new Promise(r=>setTimeout(r,100));
+     return /equals or exceeds|lift continuously/i.test(wHigh) && /90%/.test(w90) ? 'P_op >= P_set and >90% warnings verified' : false;`);
+
+  await step('R4 3% ASME Sec. I / custom OP, editable Kd override + reset, and Vendor-Rated Actual Area mode',
+    `const opSel = document.getElementById('inpOverpressurePct');
+     opSel.value = '3'; opSel.dispatchEvent(new Event('change')); await new Promise(r=>setTimeout(r,100));
+     const a3 = document.getElementById('resReqAreaPrimary').textContent;
+     opSel.value = 'custom'; opSel.dispatchEvent(new Event('change')); await new Promise(r=>setTimeout(r,80));
+     const custVis = document.getElementById('fgCustomOverpressure').style.display !== 'none';
+     const cInp = document.getElementById('inpCustomOverpressurePct'); cInp.value = '12.5'; cInp.dispatchEvent(new Event('input')); await new Promise(r=>setTimeout(r,100));
+     const a125 = document.getElementById('resReqAreaPrimary').textContent;
+     const kdInp = document.getElementById('inpKdOverride'); kdInp.value = '0.85'; kdInp.dispatchEvent(new Event('input')); await new Promise(r=>setTimeout(r,100));
+     const aKd = document.getElementById('resReqAreaPrimary').textContent;
+     document.getElementById('btnResetKd').click(); await new Promise(r=>setTimeout(r,80));
+     const sb = document.getElementById('inpSizingBasis'); sb.value = 'vendor'; sb.dispatchEvent(new Event('change')); await new Promise(r=>setTimeout(r,100));
+     const vendVis = document.getElementById('fgVendorArea').style.display !== 'none';
+     const vendTxt = document.getElementById('resOrificeFlange').textContent + ' ' + document.getElementById('resSelAreaSecondary').textContent;
+     sb.value = 'api526'; sb.dispatchEvent(new Event('change')); opSel.value = '10'; opSel.dispatchEvent(new Event('change')); await new Promise(r=>setTimeout(r,100));
+     return custVis && vendVis && a3 !== a125 && aKd !== a125 && /Vendor|Actual/i.test(vendTxt) ? '3%/custom OP + Kd + Vendor mode OK' : false;`);
+
+  await step('R5 Liquid Volumetric Flow (m³/h & GPM) + SG input mode computes orifice area cleanly',
+    click('#btnPhaseLiquid') +
+    `const wrapVis = document.getElementById('liquidFlowBasisWrap').style.display !== 'none';
+     const aMass = document.getElementById('resReqAreaPrimary').textContent;
+     document.getElementById('btnLiqBasisVol').click(); await new Promise(r=>setTimeout(r,120));
+     const lblSg = document.getElementById('lblRhoLiqText').textContent + ' ' + document.getElementById('symRhoLiq').textContent;
+     const aVol = document.getElementById('resReqAreaPrimary').textContent;
+     document.getElementById('btnLiqBasisMass').click(); await new Promise(r=>setTimeout(r,100));` +
+    click('#btnPhaseGas') +
+    `return wrapVis && lblSg.includes('SG') && aVol === aMass ? 'Volumetric + SG matches mass (' + aVol + ')' : false;`);
+
+  await step('R6 Two-Phase factor card shows ω·G* (no C_SI=0.0000), Step 1 & Step 2 USC traces match USC units',
+    click('#btnPhaseTwoPhase') +
+    `const tpFactorVal = document.getElementById('resFactorsMain').textContent + ' ' + document.getElementById('resFactorsSub').textContent;
+     const noZeroC = !tpFactorVal.includes('0.0000') && tpFactorVal.includes('ω');` +
+    click('#btnPhaseGas') + click('#btnUnitUSC') +
+    `const step2UscTrace = document.getElementById('sizingEquationSteps').innerText;
+     const step2UscOk = step2UscTrace.includes('psia') && step2UscTrace.includes('in²') && step2UscTrace.includes('C_USC');` +
+    click('#navTabScenarios') + click('[data-scenario="fire_liquid"]') +
+    `const step1UscTxt = document.getElementById('scenarioInputContainer').innerText;
+     const step1UscOk = step1UscTxt.includes('ft') && !step1UscTxt.includes('SI inputs only');` +
+    click('#btnUnitSI') + click('#navTabSizing') +
+    `return noZeroC && step2UscOk && step1UscOk ? 'Two-phase ' + tpFactorVal.trim() + ' + Step 1/2 USC traces OK' : false;`);
+
+  await step('R7 Live Validation section 10/10 PASS, v2.4.0 stamp, Disclaimer & zero unofficial standard URLs',
+    `const valBadge = document.getElementById('validationSummaryBadge')?.textContent || '';
+     const valRows = document.querySelectorAll('#validationBenchmarksTbody tr').length;
+     const verPill = document.getElementById('btnJumpValidation')?.textContent || '';
+     const files = await Promise.all(['index.html','app.js','functions/api/ask-psv.js'].map(f => fetch(f).then(r => r.text())));
+     const badUrl = files.some(t => /psvshop\\.ir|energy-steel\\.com|eballotprodstorage/i.test(t));
+     const faqTxt = document.body.textContent;
+     const hasNpsh = faqTxt.includes('max(1.0 m') && faqTxt.includes('0.10 × NPSHr');
+     document.getElementById('navTabIpds').click(); await new Promise(r=>setTimeout(r,120));
+     const ipdsTxt = document.getElementById('ipdsPrintableSheet').innerText;
+     const ipdsStamp = ipdsTxt.includes('v2.4.0') && /ENGINEERING DISCLAIMER/i.test(ipdsTxt);
+     document.getElementById('navTabSizing').click(); await new Promise(r=>setTimeout(r,100));
+     return valRows === 10 && valBadge.includes('10/10 PASS') && verPill.includes('2.4.0') && !badUrl && hasNpsh && ipdsStamp
+       ? valBadge + ' | 0 unofficial URLs | IPDS v2.4.0 stamp OK' : false;`);
+
+  for (const [vw, vh] of [[1440, 900], [1280, 800], [390, 844], [375, 812]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width: vw, height: vh, deviceScaleFactor: 1, mobile: vw < 768 });
+    await sleep(200);
+    await step(`R8 Viewport ${vw}x${vh} has zero horizontal overflow & unclipped header inputs`,
+      `const sw = document.documentElement.scrollWidth; const iw = window.innerWidth;
+       const tagW = document.getElementById('ctxTagNumber').getBoundingClientRect().width;
+       const eqW = document.getElementById('ctxEquipment').getBoundingClientRect().width;
+       const desktopOk = iw < 1200 ? true : (tagW >= 120 && eqW >= 120);
+       return sw <= iw + 1 && desktopOk ? 'scrollW=' + sw + '/' + iw + (iw >= 1200 ? ', tagW=' + Math.round(tagW) + 'px, eqW=' + Math.round(eqW) + 'px' : ' (mobile drawer collapsed)') : 'overflow ' + sw + '>' + iw + ' or tagW=' + tagW;`);
+  }
+  await send('Emulation.clearDeviceMetricsOverride');
 
   let pass = 0;
   for (const r of results) { console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? '  — ' + r.detail : ''}`); if (r.ok) pass++; }
