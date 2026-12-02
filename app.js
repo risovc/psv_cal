@@ -374,11 +374,34 @@
     }
     if (!sc.columnUnbalanced) {
       sc.columnUnbalanced = { upset: 'loss_cooling', reboilerDutyKw: 2000, condenserDutyKw: 1900, pumparoundDutyKw: 0, feedPreheatDutyKw: 0,
-        productCoolerDutyKw: 0, refluxRateKgHr: 15000, netOverheadKgHr: 6000, topLatentHeatKjKg: 300, reboilerSurgeFactor: 1.0,
+        productCoolerDutyKw: 0, netStreamEnthalpyKw: 0, strippingSteamKgHr: 0, condenserResidualPct: 0, numCondenserFans: 4,
+        refluxRateKgHr: 15000, netOverheadKgHr: 6000, topLatentHeatKjKg: 300, reboilerSurgeFactor: 1.0,
         reboilerPinchCredit: false, heatingMediumTempC: 180, normalBottomTempC: 120, relievingBottomTempC: 128 };
+    } else {
+      if (sc.columnUnbalanced.netStreamEnthalpyKw === undefined) sc.columnUnbalanced.netStreamEnthalpyKw = 0;
+      if (sc.columnUnbalanced.strippingSteamKgHr === undefined) sc.columnUnbalanced.strippingSteamKgHr = 0;
+      if (sc.columnUnbalanced.condenserResidualPct === undefined) sc.columnUnbalanced.condenserResidualPct = 0;
+      if (sc.columnUnbalanced.numCondenserFans === undefined) sc.columnUnbalanced.numCondenserFans = 4;
     }
     if (!sc.fireSupercritical) {
-      sc.fireSupercritical = { enabled: false, fireHeatKw: 1500, startTempC: 40, tMaxC: 593, dT_C: 10, fluidMassKg: 5000 };
+      sc.fireSupercritical = { enabled: false, heatInputBasis: 'vessel_area', exposedAreaM2: 45, drainageAdequate: true, envFactorF: 1.0, fireHeatKw: 1500, startTempC: 40, tMaxC: 593, dT_C: 10, fluidMassKg: 5000 };
+    } else {
+      if (!sc.fireSupercritical.heatInputBasis) sc.fireSupercritical.heatInputBasis = 'vessel_area';
+      if (sc.fireSupercritical.exposedAreaM2 === undefined) sc.fireSupercritical.exposedAreaM2 = 45;
+      if (sc.fireSupercritical.drainageAdequate === undefined) sc.fireSupercritical.drainageAdequate = true;
+      if (sc.fireSupercritical.envFactorF === undefined) sc.fireSupercritical.envFactorF = 1.0;
+    }
+    if (sc.tubeRupture) {
+      if (sc.tubeRupture.dischargeCoeffCd === undefined) sc.tubeRupture.dischargeCoeffCd = 0.70;
+      if (sc.tubeRupture.omegaHp === undefined) sc.tubeRupture.omegaHp = 0.80;
+      if (sc.tubeRupture.lpSideLiquidFull === undefined) sc.tubeRupture.lpSideLiquidFull = false;
+      if (sc.tubeRupture.rhoLpKgM3 === undefined) sc.tubeRupture.rhoLpKgM3 = 850;
+    }
+    if (sc.abnormalHeat) {
+      if (!sc.abnormalHeat.dutyBasis) sc.abnormalHeat.dutyBasis = 'surge_factor';
+      if (sc.abnormalHeat.maxCleanValveDutyKw === undefined) {
+        sc.abnormalHeat.maxCleanValveDutyKw = Math.round((Number(sc.abnormalHeat.normalDutyKw) || 950) * (Number(sc.abnormalHeat.abnormalSurgeFactor) || 1.5));
+      }
     }
     if (!sc.swell) {
       sc.swell = { enabled: true, nozzleElevM: null, regime: 'churn', fluidType: 'nonfoamy', rhoVapKgM3: 12, surfaceTensionNm: 0.012 };
@@ -413,8 +436,17 @@
     const fluid = step7FluidInput(P1, p.startTempC);
     if (!fluid) { base.note = 'No Step 7 fluid composition available.'; return base; }
     try {
-      const r = RT.calcSupercriticalFire({ fluid, P1_bara: P1, T0_C: Number(p.startTempC), fireHeatKw: Number(p.fireHeatKw),
-        tMaxC: Number(p.tMaxC), dT_C: Number(p.dT_C), fluidMassKg: Number.isFinite(Number(p.fluidMassKg)) ? Number(p.fluidMassKg) : null });
+      const r = RT.calcSupercriticalFire({
+        fluid, P1_bara: P1, T0_C: Number(p.startTempC),
+        heatInputBasis: p.heatInputBasis || 'vessel_area',
+        exposedAreaM2: Number.isFinite(Number(p.exposedAreaM2)) ? Number(p.exposedAreaM2) : null,
+        drainageAdequate: p.drainageAdequate !== false,
+        envFactorF: Number(p.envFactorF) || 1.0,
+        fireHeatKw: Number(p.fireHeatKw),
+        tMaxC: Number(p.tMaxC), dT_C: Number(p.dT_C),
+        Kd: (t.kdOverride !== undefined && t.kdOverride !== null && t.kdOverride !== '') ? Number(t.kdOverride) : 0.975,
+        fluidMassKg: Number.isFinite(Number(p.fluidMassKg)) ? Number(p.fluidMassKg) : null
+      });
       if (!r || !r.ok) { base.note = ((r && r.error) || 'Supercritical fire calculation failed.') + ((r && r.warnings && r.warnings.length) ? ' — ' + r.warnings.join(' ') : ''); base.warnings = (r && r.warnings) || []; base.pseudoCritical = r && r.pseudoCritical; return base; }
       const g = r.governing || {};
       return { ...base, ...r, ok: true, governing: g,
@@ -715,6 +747,13 @@
     document.getElementById('inpSuperBack').value = Number.isFinite(t.superimposedBackBarg)
       ? (isUSC() ? U.barToPsi(t.superimposedBackBarg).toFixed(2) : Number(t.superimposedBackBarg).toFixed(2))
       : '';
+    if (t.superimposedBackConstBarg === undefined) t.superimposedBackConstBarg = 0;
+    const elSuperConst = document.getElementById('inpSuperBackConst');
+    if (elSuperConst) {
+      elSuperConst.value = Number.isFinite(t.superimposedBackConstBarg)
+        ? (isUSC() ? U.barToPsi(t.superimposedBackConstBarg).toFixed(2) : Number(t.superimposedBackConstBarg).toFixed(2))
+        : '';
+    }
     document.getElementById('inpBuiltUpBack').value = Number.isFinite(t.builtUpBackBarg)
       ? (isUSC() ? U.barToPsi(t.builtUpBackBarg).toFixed(2) : Number(t.builtUpBackBarg).toFixed(2))
       : '';
@@ -846,6 +885,14 @@
 
     const rawSuperBack = readRawNum('inpSuperBack');
     t.superimposedBackBarg = Number.isFinite(rawSuperBack) ? (isUSC() ? U.psiToBar(rawSuperBack) : rawSuperBack) : NaN;
+
+    const elSuperConst = document.getElementById('inpSuperBackConst');
+    if (elSuperConst) {
+      const rawSuperConst = readRawNum('inpSuperBackConst');
+      t.superimposedBackConstBarg = Number.isFinite(rawSuperConst) ? (isUSC() ? U.psiToBar(rawSuperConst) : rawSuperConst) : NaN;
+    } else if (t.superimposedBackConstBarg === undefined) {
+      t.superimposedBackConstBarg = 0;
+    }
 
     const rawBuiltBack = readRawNum('inpBuiltUpBack');
     t.builtUpBackBarg = Number.isFinite(rawBuiltBack) ? (isUSC() ? U.psiToBar(rawBuiltBack) : rawBuiltBack) : NaN;
@@ -1623,19 +1670,28 @@
       // Fire and Abnormal Heat generate vapor: size on the vapor phase (steam service stays steam)
       return t.fluidPhase === 'steam' ? 'steam' : 'gas';
     }
+    if (scenarioKey === 'tube_rupture') {
+      const ph = t.scenarios && t.scenarios.tubeRupture ? t.scenarios.tubeRupture.hpFluidPhase : 'liquid';
+      if (ph === 'flashing') return 'twophase';
+      if (ph === 'gas') return 'gas';
+      return 'liquid';
+    }
     if (scenarioKey === 'gas_blowby' || scenarioKey === 'fire_supercritical' || scenarioKey === 'column_unbalanced') return 'gas';
     return t.fluidPhase;
   }
 
   function evaluateAllScenariosForTag(t) {
     const sc = t.scenarios;
+    ensureExtScenarioDefaults(sc);
     const fireLiq = E.calcFireLiquidVessel(sc.fireLiquid);
     const fireGas = E.calcFireGasVessel({
       ...sc.fireGas,
       setPressureBarg: t.setPressureBarg,
       operatingPressureBarg: t.operatingPressureBarg,
       atmPressureBara: t.atmPressureBara,
-      mw: t.mw
+      mw: t.mw,
+      k: t.k,
+      kd: (t.kdOverride !== undefined && t.kdOverride !== null && t.kdOverride !== '') ? Number(t.kdOverride) : 0.975
     });
     const blocked = E.calcBlockedOutlet(sc.blockedOutlet);
     const cvFail = E.calcControlValveFailure({
@@ -1663,6 +1719,7 @@
     });
     const abnHeat = E.calcAbnormalHeatInput({
       heatSourceType: 'steam_reboiler',
+      dutyBasis: 'surge_factor',
       normalDutyKw: 950,
       abnormalSurgeFactor: 1.5,
       condenserCreditKw: 0,
@@ -1673,7 +1730,6 @@
     const list = [fireLiq, fireGas, blocked, cvFail, thermal, tubeRup, abnHeat];
 
     // Extended scenarios (engine-ext.js / relief-thermo.js): gas blow-by, supercritical fire, column unbalanced heat
-    ensureExtScenarioDefaults(sc);
     if (Ext) {
       try {
         const gb = Ext.calcGasBlowby({
@@ -1697,9 +1753,12 @@
     const evaluated = list.map(item => {
       const phaseForScen = scenarioPhase(t, item.scenarioKey);
       // Supercritical fire: size at the governing temperature step with the EOS gas properties of that state
-      const propOverride = (item.scenarioKey === 'fire_supercritical' && item.governing && Number.isFinite(item.governing.mw))
-        ? { mw: item.governing.mw, z: item.governing.Z, k: item.governing.kUsed || item.governing.kIdeal || item.governing.k, relievingTempC: item.governing.T_C }
-        : {};
+      let propOverride = {};
+      if (item.scenarioKey === 'fire_supercritical' && item.governing && Number.isFinite(item.governing.mw)) {
+        propOverride = { mw: item.governing.mw, z: item.governing.Z, k: item.governing.kUsed || item.governing.kIdeal || item.governing.k, relievingTempC: item.governing.T_C };
+      } else if (item.scenarioKey === 'tube_rupture' && item.hpFluidPhase === 'flashing' && Number.isFinite(item.omegaUsed)) {
+        propOverride = { omegaParam: item.omegaUsed, omegaSource: 'manual' };
+      }
       const sizing = sizeOrificeForTag({
         ...t,
         ...propOverride,
@@ -1751,6 +1810,7 @@
     const dAlpha = (a) => (usc ? (a / 1.8).toFixed(6) : Number(a));
     const dVol = (m3) => (Number.isFinite(Number(m3)) && m3 !== null ? (usc ? (Number(m3) * 35.3146667).toFixed(2) : Number(m3).toFixed(2)) : '');
     const dMass = (kg) => (usc ? Math.round(U.kgHrToLbHr(kg)) : Math.round(kg));
+    const dDens = (kgm3) => (usc ? U.kgm3ToLbft3(kgm3).toFixed(2) : Number(kgm3).toFixed(1));
     const uLen = usc ? 'ft' : 'm';
     const uMm = usc ? 'in' : 'mm';
     const uArea = usc ? 'ft²' : 'm²';
@@ -1763,6 +1823,7 @@
     const uAlpha = usc ? '1/°F' : '1/°C';
     const uVol = usc ? 'ft³' : 'm³';
     const uMass = usc ? 'lb' : 'kg';
+    const uDens = usc ? 'lb/ft³' : 'kg/m³';
 
     if (key === 'fire_liquid') {
       const f = sc.fireLiquid;
@@ -1994,7 +2055,11 @@
         </div>
       `;
     } else if (key === 'tube_rupture') {
+      ensureExtScenarioDefaults(sc);
       const tr = sc.tubeRupture;
+      const trCd = Number.isFinite(Number(tr.dischargeCoeffCd)) ? Number(tr.dischargeCoeffCd) : 0.70;
+      const trOmega = Number.isFinite(Number(tr.omegaHp)) ? Number(tr.omegaHp) : 0.80;
+      const trRhoLp = Number.isFinite(Number(tr.rhoLpKgM3)) ? Number(tr.rhoLpKgM3) : 850;
       titleEl.textContent = '1F. Heat Exchanger Tube Rupture (2 × A_tube)';
       stdEl.textContent = 'API 521 §4.4.14';
       container.innerHTML = `
@@ -2003,7 +2068,8 @@
             <label class="field-label"><span>High-Pressure Side Fluid Phase</span><span class="field-sym">Phase_HP</span></label>
             <div class="input-with-unit">
               <select id="scTrPhase">
-                <option value="liquid" ${tr.hpFluidPhase === 'liquid' ? 'selected' : ''}>Liquid / Flashing Condensate</option>
+                <option value="liquid" ${tr.hpFluidPhase === 'liquid' ? 'selected' : ''}>Subcooled Liquid (Non-Flashing)</option>
+                <option value="flashing" ${tr.hpFluidPhase === 'flashing' ? 'selected' : ''}>Flashing Liquid (API 520 Annex C ω)</option>
                 <option value="gas" ${tr.hpFluidPhase === 'gas' ? 'selected' : ''}>High-Pressure Gas / Vapor</option>
               </select>
             </div>
@@ -2015,26 +2081,58 @@
               <span class="unit-addon">${uMm}</span>
             </div>
           </div>
-          <div class="field-group" style="grid-column: span 2;">
+          <div class="field-group">
             <label class="field-label"><span>HP Side Design / Operating Pressure</span><span class="field-sym">P_HP</span></label>
             <div class="input-with-unit">
               <input type="number" id="scTrHpPress" step="1" min="1" value="${dPressG(tr.hpPressureBarg)}" />
               <span class="unit-addon">${uPressG}</span>
             </div>
           </div>
+          <div class="field-group">
+            <label class="field-label"><span>Tube Break Discharge Coeff.</span><span class="field-sym">Cd</span></label>
+            <div class="input-with-unit">
+              <input type="number" id="scTrCd" step="0.05" min="0.50" max="1.00" value="${trCd.toFixed(2)}" />
+              <span class="unit-addon">0.60–1.00</span>
+            </div>
+          </div>
+          <div class="field-group" id="fgTrOmega" style="${tr.hpFluidPhase === 'flashing' ? '' : 'display:none;'}">
+            <label class="field-label"><span>Flashing Leung Omega Parameter</span><span class="field-sym">ω_HP</span></label>
+            <div class="input-with-unit">
+              <input type="number" id="scTrOmega" step="0.05" min="0.05" max="50" value="${trOmega.toFixed(2)}" />
+              <span class="unit-addon">Annex C</span>
+            </div>
+          </div>
+          <div class="field-group" style="grid-column: span 2;">
+            <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.8rem;cursor:pointer;">
+              <input type="checkbox" id="scTrLpFull" ${tr.lpSideLiquidFull ? 'checked' : ''} />
+              <span>LP side is liquid-full (check displaced LP liquid rate &amp; API 521 §4.4.14 high-ΔP dynamic surge)</span>
+            </label>
+          </div>
+          <div class="field-group" id="fgTrRhoLp" style="${tr.lpSideLiquidFull ? '' : 'display:none;'}">
+            <label class="field-label"><span>LP-Side Liquid Density</span><span class="field-sym">ρ_LP</span></label>
+            <div class="input-with-unit">
+              <input type="number" id="scTrRhoLp" step="5" min="100" value="${dDens(trRhoLp)}" />
+              <span class="unit-addon">${uDens}</span>
+            </div>
+          </div>
         </div>
+        <p style="font-size:0.74rem;color:var(--text-muted);margin-top:0.6rem;">Company standards typically select Cd between 0.60 and 1.00 (0.70 sharp-edged default; 0.80–1.00 conservative). Selecting <strong>Flashing Liquid</strong> uses API 520 Annex C Leung ω mass flux across 2 × A_tube and routes Step 2 to two-phase sizing.</p>
       `;
     } else if (key === 'abnormal_heat') {
       if (!sc.abnormalHeat) {
         sc.abnormalHeat = {
           heatSourceType: 'steam_reboiler',
+          dutyBasis: 'surge_factor',
           normalDutyKw: 950,
           abnormalSurgeFactor: 1.5,
+          maxCleanValveDutyKw: 1425,
           condenserCreditKw: 0,
           latentHeatKjKg: sc.fireLiquid ? sc.fireLiquid.latentHeatKjKg : 320
         };
       }
+      ensureExtScenarioDefaults(sc);
       const ah = sc.abnormalHeat;
+      const isCleanBasis = ah.dutyBasis === 'clean_valve_limited';
       titleEl.textContent = '1G. Abnormal Process Heat Input (Reboiler / Heater)';
       stdEl.textContent = 'API 521 §4.4.5 & §4.4.6';
       container.innerHTML = `
@@ -2048,22 +2146,38 @@
               </select>
             </div>
           </div>
-          <div class="field-group">
+          <div class="field-group" style="grid-column: span 2;">
+            <label class="field-label"><span>Heat Duty Basis (API 521 §4.4.5)</span><span class="field-sym">Basis</span></label>
+            <div class="input-with-unit">
+              <select id="scAbnBasis">
+                <option value="clean_valve_limited" ${isCleanBasis ? 'selected' : ''}>Clean-Exchanger / Wide-Open Heating Valve Duty (API 521 Basis)</option>
+                <option value="surge_factor" ${!isCleanBasis ? 'selected' : ''}>Quick Screening Multiplier (Q_normal × F_surge)</option>
+              </select>
+            </div>
+          </div>
+          <div class="field-group" id="fgAbnMaxClean" style="grid-column: span 2;${isCleanBasis ? '' : 'display:none;'}">
+            <label class="field-label"><span>Max Clean-Exchanger / Wide-Open Valve Duty</span><span class="field-sym">Q_max</span></label>
+            <div class="input-with-unit">
+              <input type="number" id="scAbnMaxCleanKw" step="any" min="0.1" value="${dDuty(ah.maxCleanValveDutyKw)}" />
+              <span class="unit-addon">${uDuty}</span>
+            </div>
+          </div>
+          <div class="field-group" id="fgAbnNorm" style="${!isCleanBasis ? '' : 'display:none;'}">
             <label class="field-label"><span>Normal Operating Heat Duty</span><span class="field-sym">Q_norm</span></label>
             <div class="input-with-unit">
               <input type="number" id="scAbnNormKw" step="any" min="0.1" value="${dDuty(ah.normalDutyKw)}" />
               <span class="unit-addon">${uDuty}</span>
             </div>
           </div>
-          <div class="field-group">
-            <label class="field-label"><span>Max Fail-Open Surge Factor</span><span class="field-sym">F_surge</span></label>
+          <div class="field-group" id="fgAbnSurge" style="${!isCleanBasis ? '' : 'display:none;'}">
+            <label class="field-label"><span>Screening Surge Multiplier</span><span class="field-sym">F_surge</span></label>
             <div class="input-with-unit">
               <input type="number" id="scAbnSurge" step="0.05" min="1.0" max="4.0" value="${ah.abnormalSurgeFactor}" />
               <span class="unit-addon">× Q_norm</span>
             </div>
           </div>
           <div class="field-group">
-            <label class="field-label"><span>Credited Condenser Duty</span><span class="field-sym">Q_cond</span></label>
+            <label class="field-label"><span>Credited Normal Condensation Duty</span><span class="field-sym">Q_cond</span></label>
             <div class="input-with-unit">
               <input type="number" id="scAbnCondCredit" step="any" min="0" value="${dDuty(ah.condenserCreditKw || 0)}" />
               <span class="unit-addon">${uDuty}</span>
@@ -2077,6 +2191,7 @@
             </div>
           </div>
         </div>
+        <p style="font-size:0.74rem;color:var(--text-muted);margin-top:0.6rem;">API 521 §4.4.5 recommends using the clean-exchanger duty at relieving conditions — limited by the wide-open heating-medium control valve — minus normal condensation credit. Use the multiplier only for preliminary screening.</p>
       `;
     } else if (key === 'gas_blowby') {
       ensureExtScenarioDefaults(sc);
@@ -2123,17 +2238,44 @@
     } else if (key === 'fire_supercritical') {
       ensureExtScenarioDefaults(sc);
       const f = sc.fireSupercritical;
+      const isAreaBasis = (f.heatInputBasis || 'vessel_area') === 'vessel_area';
       titleEl.textContent = '1I. External Fire — Supercritical / Dense-Phase Fluid (Stepwise EOS)';
-      stdEl.textContent = 'API 521 §4.4.13 / Peng-Robinson';
+      stdEl.textContent = 'API 521 §4.4.13 / Peng-Robinson + F′';
       const hasFluid = !!step7FluidInput(1, 1);
       container.innerHTML = `
         <div class="form-grid-2">
           <div class="field-group" style="grid-column: span 2;">
             <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.8rem;cursor:pointer;"><input type="checkbox" id="scScfEnabled" ${f.enabled ? 'checked' : ''} /> <span>Include in governing-case matrix (needs a Step 7 Fluid Properties composition${hasFluid ? ' — found' : ' — <b>none yet</b>'})</span></label>
           </div>
-          <div class="field-group">
-            <label class="field-label"><span>Fire Heat Input to Fluid</span><span class="field-sym">Q</span></label>
+          <div class="field-group" style="grid-column: span 2;">
+            <label class="field-label"><span>Fire Heat Input Basis (API 521 §4.4.13)</span><span class="field-sym">Q Basis</span></label>
+            <div class="input-with-unit">
+              <select id="scScfHeatBasis">
+                <option value="vessel_area" ${isAreaBasis ? 'selected' : ''}>API 521 Exposed Vessel Area (Q = C·F·A^0.82 + F′ Cross-Check)</option>
+                <option value="manual_duty" ${!isAreaBasis ? 'selected' : ''}>Manual Fire Heat Input (Q)</option>
+              </select>
+            </div>
+          </div>
+          <div class="field-group" id="fgScfArea">
+            <label class="field-label"><span>Exposed Vessel Area (also used for F′ check)</span><span class="field-sym">A′</span></label>
+            <div class="input-with-unit"><input type="number" id="scScfArea" step="1" min="0.5" value="${dArea(f.exposedAreaM2 || 45)}" /><span class="unit-addon">${uArea}</span></div>
+          </div>
+          <div class="field-group" id="fgScfQ" style="${!isAreaBasis ? '' : 'display:none;'}">
+            <label class="field-label"><span>Manual Fire Heat Input to Fluid</span><span class="field-sym">Q</span></label>
             <div class="input-with-unit"><input type="number" id="scScfQ" step="any" min="0.1" value="${dDuty(f.fireHeatKw)}" /><span class="unit-addon">${uDuty}</span></div>
+          </div>
+          <div class="field-group" id="fgScfDrain" style="${isAreaBasis ? '' : 'display:none;'}">
+            <label class="field-label"><span>Drainage &amp; Firefighting</span><span class="field-sym">C_fire</span></label>
+            <div class="input-with-unit">
+              <select id="scScfDrain">
+                <option value="true" ${f.drainageAdequate !== false ? 'selected' : ''}>Adequate (${usc ? '21,000' : '43.2 kW'}·F·A^0.82)</option>
+                <option value="false" ${f.drainageAdequate === false ? 'selected' : ''}>Inadequate (${usc ? '34,500' : '70.9 kW'}·F·A^0.82)</option>
+              </select>
+            </div>
+          </div>
+          <div class="field-group" id="fgScfF" style="${isAreaBasis ? '' : 'display:none;'}">
+            <label class="field-label"><span>Environmental / Insulation Factor</span><span class="field-sym">F</span></label>
+            <div class="input-with-unit"><input type="number" id="scScfFactorF" step="0.05" min="0.05" max="1.0" value="${Number(f.envFactorF || 1.0).toFixed(2)}" /><span class="unit-addon">0.05–1.0</span></div>
           </div>
           <div class="field-group">
             <label class="field-label"><span>Fluid Temperature at Start of Fire</span><span class="field-sym">T₀</span></label>
@@ -2147,25 +2289,26 @@
             <label class="field-label"><span>Temperature Step</span><span class="field-sym">ΔT</span></label>
             <div class="input-with-unit"><input type="number" id="scScfDt" step="1" min="1" max="100" value="${dTempDiff(f.dT_C)}" /><span class="unit-addon">${uTemp}</span></div>
           </div>
-          <div class="field-group" style="grid-column: span 2;">
-            <label class="field-label"><span>Fluid Inventory (for time-to-step estimate)</span><span class="field-sym">m</span></label>
+          <div class="field-group">
+            <label class="field-label"><span>Fluid Inventory (for time-to-step)</span><span class="field-sym">m</span></label>
             <div class="input-with-unit"><input type="number" id="scScfMass" step="100" min="0" value="${dMass(f.fluidMassKg)}" /><span class="unit-addon">${uMass}</span></div>
           </div>
         </div>
-        <p style="font-size:0.74rem;color:var(--text-muted);margin-top:0.6rem;">Above the critical pressure there is no boiling, so the latent-heat basis does not apply. At each temperature step the relief rate is W = Q·β_T / C_p with β_T = (1/v)(∂v/∂T)_P and C_p from the Peng-Robinson EOS at the relieving pressure P₁ = 1.21 × set + atm; the step that needs the largest orifice governs. The composition is read live from Step 7 → Fluid Properties (Peng-Robinson).</p>
+        <p style="font-size:0.74rem;color:var(--text-muted);margin-top:0.6rem;">Above the critical pressure there is no latent heat of vaporization. Stepwise Peng-Robinson EOS evaluates W = Q·β_T / C_p at P₁ = 1.21 × set + atm and automatically cross-checks against the API 521 §4.4.13.2.7 unwetted gas-filled vessel F′ method using exposed area A′.</p>
       `;
     } else if (key === 'column_unbalanced') {
       ensureExtScenarioDefaults(sc);
       const cu = sc.columnUnbalanced;
       titleEl.textContent = '1J. Distillation Column — Unbalanced Heat Method';
-      stdEl.textContent = 'API 521 §4.4 (reflux / cooling / power failure)';
+      stdEl.textContent = 'API 521 §4.4.3 (heat + stream enthalpy)';
       const opt = (v, l) => `<option value="${v}" ${cu.upset === v ? 'selected' : ''}>${l}</option>`;
       container.innerHTML = `
         <div class="form-grid-2">
           <div class="field-group" style="grid-column: span 2;">
             <label class="field-label"><span>Upset Case</span><span class="field-sym">Case</span></label>
             <div class="input-with-unit"><select id="scCuUpset">
-              ${opt('loss_cooling', 'Loss of condenser cooling (cooling water / air-cooler fan failure)')}
+              ${opt('loss_cooling', 'Total loss of condenser cooling (CW / all air-cooler fans)')}
+              ${opt('single_fan_failure', 'Single air-cooler fan / bay failure (partial cooling loss)')}
               ${opt('loss_reflux', 'Top-tower reflux failure (reflux pump trip / reflux CV closed)')}
               ${opt('power_failure', 'Total power failure (condenser, reflux and pumparound pumps lost)')}
               ${opt('reboiler_control_fail', 'Reboiler control failure (heating medium valve fail-open)')}
@@ -2176,12 +2319,20 @@
             <div class="input-with-unit"><input type="number" id="scCuQreb" step="any" min="0" value="${dDuty(cu.reboilerDutyKw)}" /><span class="unit-addon">${uDuty}</span></div></div>
           <div class="field-group"><label class="field-label"><span>Condenser Duty (normal)</span><span class="field-sym">Q_cond</span></label>
             <div class="input-with-unit"><input type="number" id="scCuQcond" step="any" min="0" value="${dDuty(cu.condenserDutyKw)}" /><span class="unit-addon">${uDuty}</span></div></div>
+          <div class="field-group"><label class="field-label"><span>Condenser Natural-Convection Credit</span><span class="field-sym">% Q_res</span></label>
+            <div class="input-with-unit"><input type="number" id="scCuResidualPct" step="5" min="0" max="50" value="${Number(cu.condenserResidualPct || 0)}" /><span class="unit-addon">% (0–50)</span></div></div>
+          <div class="field-group" id="fgCuFans" style="${cu.upset === 'single_fan_failure' ? '' : 'display:none;'}"><label class="field-label"><span>Number of Air-Cooler Fans / Bays</span><span class="field-sym">N_fans</span></label>
+            <div class="input-with-unit"><input type="number" id="scCuNumFans" step="1" min="2" max="24" value="${Number(cu.numCondenserFans || 4)}" /><span class="unit-addon">fans</span></div></div>
           <div class="field-group"><label class="field-label"><span>Pumparound Duty</span><span class="field-sym">Q_pa</span></label>
             <div class="input-with-unit"><input type="number" id="scCuQpa" step="any" min="0" value="${dDuty(cu.pumparoundDutyKw)}" /><span class="unit-addon">${uDuty}</span></div></div>
           <div class="field-group"><label class="field-label"><span>Feed Preheat Duty</span><span class="field-sym">Q_feed</span></label>
             <div class="input-with-unit"><input type="number" id="scCuQfeed" step="any" min="0" value="${dDuty(cu.feedPreheatDutyKw)}" /><span class="unit-addon">${uDuty}</span></div></div>
           <div class="field-group"><label class="field-label"><span>Product Cooler Duty (heat leaving)</span><span class="field-sym">Q_prod</span></label>
             <div class="input-with-unit"><input type="number" id="scCuQprod" step="any" min="0" value="${dDuty(cu.productCoolerDutyKw)}" /><span class="unit-addon">${uDuty}</span></div></div>
+          <div class="field-group"><label class="field-label"><span>Net Stream Enthalpy (Feed − Prod)</span><span class="field-sym">ΔH_str</span></label>
+            <div class="input-with-unit"><input type="number" id="scCuStreamH" step="any" value="${dDuty(cu.netStreamEnthalpyKw || 0)}" /><span class="unit-addon">${uDuty}</span></div></div>
+          <div class="field-group"><label class="field-label"><span>Stripping Steam / Non-Condensables</span><span class="field-sym">W_strip</span></label>
+            <div class="input-with-unit"><input type="number" id="scCuStripSteam" step="50" min="0" value="${dFlow(cu.strippingSteamKgHr || 0)}" /><span class="unit-addon">${uFlow}</span></div></div>
           <div class="field-group"><label class="field-label"><span>Overhead Latent Heat at P₁</span><span class="field-sym">λ_top</span></label>
             <div class="input-with-unit"><input type="number" id="scCuLambda" step="5" min="10" value="${dLat(cu.topLatentHeatKjKg)}" /><span class="unit-addon">${uLat}</span></div></div>
           <div class="field-group"><label class="field-label"><span>Reflux Rate</span><span class="field-sym">L_R</span></label>
@@ -2196,15 +2347,51 @@
           <div class="field-group"><label class="field-label"><span>Bottoms T normal / relieving</span><span class="field-sym">T_b</span></label>
             <div class="input-with-unit" style="gap:0.3rem;"><input type="number" id="scCuTbn" step="1" value="${dTemp(cu.normalBottomTempC)}" /><input type="number" id="scCuTbr" step="1" value="${dTemp(cu.relievingBottomTempC)}" /><span class="unit-addon">${uTemp}</span></div></div>
         </div>
+        <p style="font-size:0.74rem;color:var(--text-muted);margin-top:0.6rem;">API 521 §4.4.3.2.4 allows 20–30% natural-convection residual duty for open-louvre, non-flooded air coolers (keep 0% if louvres fail closed, condenser floods, or CW fails). Net stream enthalpy ΔH_str = Σ m_in·h_in − Σ m_out·h_out (+ adds net heat, − removes net heat); stripping steam adds directly to overhead relief mass.</p>
       `;
     }
 
+    const syncCondFields = () => {
+      const trPh = document.getElementById('scTrPhase');
+      const fgTrOm = document.getElementById('fgTrOmega');
+      if (trPh && fgTrOm) fgTrOm.style.display = trPh.value === 'flashing' ? '' : 'none';
+      const trLp = document.getElementById('scTrLpFull');
+      const fgTrRho = document.getElementById('fgTrRhoLp');
+      if (trLp && fgTrRho) fgTrRho.style.display = trLp.checked ? '' : 'none';
+      const abnB = document.getElementById('scAbnBasis');
+      if (abnB) {
+        const isClean = abnB.value === 'clean_valve_limited';
+        const fgMax = document.getElementById('fgAbnMaxClean');
+        const fgN = document.getElementById('fgAbnNorm');
+        const fgS = document.getElementById('fgAbnSurge');
+        if (fgMax) fgMax.style.display = isClean ? '' : 'none';
+        if (fgN) fgN.style.display = !isClean ? '' : 'none';
+        if (fgS) fgS.style.display = !isClean ? '' : 'none';
+      }
+      const scfB = document.getElementById('scScfHeatBasis');
+      if (scfB) {
+        const isArea = scfB.value === 'vessel_area';
+        const fgQ = document.getElementById('fgScfQ');
+        const fgD = document.getElementById('fgScfDrain');
+        const fgF = document.getElementById('fgScfF');
+        if (fgQ) fgQ.style.display = !isArea ? '' : 'none';
+        if (fgD) fgD.style.display = isArea ? '' : 'none';
+        if (fgF) fgF.style.display = isArea ? '' : 'none';
+      }
+      const cuUp = document.getElementById('scCuUpset');
+      const fgFans = document.getElementById('fgCuFans');
+      if (cuUp && fgFans) fgFans.style.display = cuUp.value === 'single_fan_failure' ? '' : 'none';
+    };
+
     // Bind input listeners inside scenario form
     container.querySelectorAll('input, select').forEach(el => {
-      el.addEventListener('input', () => {
+      const handler = () => {
+        syncCondFields();
         readScenarioFormToState();
         recomputeAll();
-      });
+      };
+      el.addEventListener('input', handler);
+      el.addEventListener('change', handler);
     });
   }
 
@@ -2225,6 +2412,7 @@
     const toAlpha = (v) => (usc ? v * 1.8 : v);
     const toM3 = (v) => (v === null ? null : (usc ? v / 35.3146667 : v));
     const toKg = (v) => (usc ? U.lbHrToKgHr(v) : v);
+    const toKgm3 = (v) => (usc ? U.lbft3ToKgm3(v) : v);
 
     if (key === 'fire_liquid') {
       sc.fireLiquid.orientation = document.getElementById('scFireOrientation').value;
@@ -2255,12 +2443,21 @@
       sc.thermalExpansion.alphaVPerC = toAlpha(num('scThAlpha', usc ? 0.00044 : 0.0008));
       sc.thermalExpansion.cpLiqKjKgK = toCp(num('scThCp', usc ? 0.57 : 2.4));
     } else if (key === 'tube_rupture') {
+      ensureExtScenarioDefaults(sc);
       sc.tubeRupture.hpFluidPhase = document.getElementById('scTrPhase').value;
       sc.tubeRupture.tubeIdMm = toMm(num('scTrTubeId', usc ? 0.618 : 15.7));
       sc.tubeRupture.hpPressureBarg = toBar(num('scTrHpPress', usc ? 725 : 50));
+      sc.tubeRupture.dischargeCoeffCd = num('scTrCd', 0.70);
+      sc.tubeRupture.omegaHp = num('scTrOmega', 0.80);
+      const lpFullEl = document.getElementById('scTrLpFull');
+      sc.tubeRupture.lpSideLiquidFull = lpFullEl ? !!lpFullEl.checked : false;
+      sc.tubeRupture.rhoLpKgM3 = toKgm3(num('scTrRhoLp', usc ? 53.06 : 850));
     } else if (key === 'abnormal_heat') {
       if (!sc.abnormalHeat) sc.abnormalHeat = {};
       sc.abnormalHeat.heatSourceType = document.getElementById('scAbnType').value;
+      const abnBasisEl = document.getElementById('scAbnBasis');
+      sc.abnormalHeat.dutyBasis = abnBasisEl ? abnBasisEl.value : 'surge_factor';
+      sc.abnormalHeat.maxCleanValveDutyKw = toKw(num('scAbnMaxCleanKw', usc ? 4.86 : 1425));
       sc.abnormalHeat.normalDutyKw = toKw(num('scAbnNormKw', usc ? 3.24 : 950));
       sc.abnormalHeat.abnormalSurgeFactor = num('scAbnSurge', 1.5);
       sc.abnormalHeat.condenserCreditKw = toKw(num('scAbnCondCredit', 0));
@@ -2279,6 +2476,12 @@
       ensureExtScenarioDefaults(sc);
       const f = sc.fireSupercritical;
       f.enabled = !!document.getElementById('scScfEnabled').checked;
+      const scfBasisEl = document.getElementById('scScfHeatBasis');
+      f.heatInputBasis = scfBasisEl ? scfBasisEl.value : 'vessel_area';
+      f.exposedAreaM2 = toM2(num('scScfArea', usc ? 484 : 45));
+      const scfDrainEl = document.getElementById('scScfDrain');
+      f.drainageAdequate = scfDrainEl ? (scfDrainEl.value === 'true') : true;
+      f.envFactorF = num('scScfFactorF', 1.0);
       f.fireHeatKw = toKw(num('scScfQ', usc ? 5.12 : 1500)); f.startTempC = toC(num('scScfT0', usc ? 104 : 40));
       f.tMaxC = toC(num('scScfTmax', usc ? 1100 : 593)); f.dT_C = toDc(num('scScfDt', usc ? 18 : 10));
       f.fluidMassKg = toKg(num('scScfMass', usc ? 11023 : 5000));
@@ -2287,8 +2490,13 @@
       const cu = sc.columnUnbalanced;
       cu.upset = document.getElementById('scCuUpset').value;
       cu.reboilerDutyKw = toKw(num('scCuQreb', usc ? 6.82 : 2000)); cu.condenserDutyKw = toKw(num('scCuQcond', usc ? 6.48 : 1900));
+      cu.condenserResidualPct = num('scCuResidualPct', 0);
+      cu.numCondenserFans = num('scCuNumFans', 4);
       cu.pumparoundDutyKw = toKw(num('scCuQpa', 0)); cu.feedPreheatDutyKw = toKw(num('scCuQfeed', 0));
-      cu.productCoolerDutyKw = toKw(num('scCuQprod', 0)); cu.topLatentHeatKjKg = toKjKg(num('scCuLambda', usc ? 129 : 300));
+      cu.productCoolerDutyKw = toKw(num('scCuQprod', 0));
+      cu.netStreamEnthalpyKw = toKw(num('scCuStreamH', 0));
+      cu.strippingSteamKgHr = toKgHr(num('scCuStripSteam', 0));
+      cu.topLatentHeatKjKg = toKjKg(num('scCuLambda', usc ? 129 : 300));
       cu.refluxRateKgHr = toKgHr(num('scCuReflux', 0)); cu.netOverheadKgHr = toKgHr(num('scCuDist', 0));
       cu.reboilerSurgeFactor = num('scCuSurge', 1.0); cu.reboilerPinchCredit = !!document.getElementById('scCuPinch').checked;
       cu.heatingMediumTempC = toC(num('scCuTmed', usc ? 356 : 180));
@@ -2512,7 +2720,16 @@
       const hEffFt = U.mToFt(activeObj.hEffM);
       const lambdaBtuLb = U.kjKgToBtuLb(activeObj.latentHeatKjKg);
       const qBtuHr = activeObj.heatDutyMmbtuHr * 1e6;
-      traceEl.innerHTML = isUSC() ? `
+      const nearCritHtml = activeObj.nearCriticalWarning ? `
+        <div class="eq-step-card" id="fireNearCriticalBanner" style="border-left-color:var(--warn-dot);background:var(--warn-bg);">
+          <div class="eq-step-header" style="color:var(--warn-text);">⚠ Near-Critical Latent Heat Warning (API 521 §4.4.13.2.4)</div>
+          <div class="eq-substitution" style="color:var(--warn-text);">${escapeHtml(activeObj.nearCriticalWarning)}</div>
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.45rem;">
+            <button type="button" class="btn btn-secondary" id="btnApplyApi115Latent">Apply API 521 115 kJ/kg (50 Btu/lb) Floor</button>
+            <button type="button" class="btn btn-secondary" id="btnJumpSupercritical">Switch to 1I Supercritical EOS Fire →</button>
+          </div>
+        </div>` : '';
+      traceEl.innerHTML = (isUSC() ? `
         <div class="eq-step-card">
           <div class="eq-step-header">1. Effective Wetted Surface Area (A_ws ≤ 25.0 ft above grade)</div>
           <div class="eq-symbolic">API 521 §4.4.13.2.4 wetted surface geometry up to 25.0 ft (7.62 m) pool-fire flame height</div>
@@ -2538,7 +2755,25 @@
           <div class="eq-substitution">Q = ${activeObj.cFireSI.toLocaleString()} × ${activeObj.envFactorF.toFixed(2)} × (${activeObj.wettedAreaM2.toFixed(2)})^0.82 = ${activeObj.heatDutyKw.toFixed(1)} kW (${activeObj.heatDutyMmbtuHr.toFixed(2)} MMBTU/hr)</div>
           <div class="eq-result">W_fire = (${activeObj.heatDutyKw.toFixed(1)} × 3600) / ${activeObj.latentHeatKjKg.toFixed(1)} = ${fmtFlow(activeObj.reliefRateKgHr)}</div>
         </div>
-      `;
+      `) + nearCritHtml;
+      const btnApi115 = document.getElementById('btnApplyApi115Latent');
+      if (btnApi115) {
+        btnApi115.addEventListener('click', () => {
+          state.tag.scenarios.fireLiquid.latentHeatKjKg = 115.0;
+          renderScenarioForm();
+          recomputeAll();
+          showToast('Latent heat set to API 521 lower bound: 115 kJ/kg (50 Btu/lb)', 'ok');
+        });
+      }
+      const btnJumpScf = document.getElementById('btnJumpSupercritical');
+      if (btnJumpScf) {
+        btnJumpScf.addEventListener('click', () => {
+          state.activeScenarioKey = 'fire_supercritical';
+          document.querySelectorAll('#scenarioTabs .sub-tab').forEach(b => b.classList.toggle('active', b.dataset.scenario === 'fire_supercritical'));
+          renderScenarioForm();
+          recomputeAll();
+        });
+      }
     } else if (activeObj.scenarioKey === 'cv_failure') {
       traceEl.innerHTML = `
         <div class="eq-step-card">
@@ -2556,21 +2791,33 @@
       `;
     } else if (activeObj.scenarioKey === 'tube_rupture') {
       const isGasTr = activeObj.hpFluidPhase === 'gas';
-      const trFormula = !isGasTr
-        ? 'W = 3600 × Cd × A_break × √[ 2 × ρ × (P_HP − P_LP) ]'
-        : (activeObj.isCritical
-          ? 'r = P_LP/P_HP ≤ r_c = [2/(k+1)]^(k/(k−1)) → CRITICAL: W = C × Cd × A_break × P_HP × √(M/(Z·T))'
-          : 'r = P_LP/P_HP > r_c → SUBCRITICAL: F₂ orifice expansion equation');
-      const trSub = isGasTr && Number.isFinite(activeObj.criticalPressureRatio)
-        ? `P_HP = ${fmtPressA(activeObj.P_hpBara)} → P_LP,rel = ${fmtPressA(activeObj.P_lpBara)} | r = ${activeObj.pressureRatio.toFixed(3)} vs r_c = ${activeObj.criticalPressureRatio.toFixed(3)}${Number.isFinite(activeObj.F2) ? ` | F₂ = ${activeObj.F2.toFixed(4)}` : ''} (${activeObj.flowRegime})`
-        : `P_HP = ${fmtPressA(activeObj.P_hpBara)} → P_LP,rel = ${fmtPressA(activeObj.P_lpBara)} (${activeObj.flowRegime || 'LIQUID'})`;
+      const isFlashTr = activeObj.hpFluidPhase === 'flashing';
+      const trFormula = isFlashTr
+        ? 'API 520 Annex C Leung ω HEM: G = G*(ω, η) × √(P_HP · ρ₀)   |   W = 3600 × Cd × A_break × G'
+        : (!isGasTr
+          ? 'W = 3600 × Cd × A_break × √[ 2 × ρ × (P_HP − P_LP) ]'
+          : (activeObj.isCritical
+            ? 'r = P_LP/P_HP ≤ r_c = [2/(k+1)]^(k/(k−1)) → CRITICAL: W = C × Cd × A_break × P_HP × √(M/(Z·T))'
+            : 'r = P_LP/P_HP > r_c → SUBCRITICAL: F₂ orifice expansion equation'));
+      const trSub = isFlashTr && Number.isFinite(activeObj.G_flashingKgM2s)
+        ? `P_HP = ${fmtPressA(activeObj.P_hpBara)} → P_LP,rel = ${fmtPressA(activeObj.P_lpBara)} | ω = ${activeObj.omegaUsed.toFixed(2)}, η_c = ${activeObj.criticalPressureRatio.toFixed(3)}, G = ${activeObj.G_flashingKgM2s.toFixed(1)} kg/(m²·s) (${activeObj.flowRegime})`
+        : (isGasTr && Number.isFinite(activeObj.criticalPressureRatio)
+          ? `P_HP = ${fmtPressA(activeObj.P_hpBara)} → P_LP,rel = ${fmtPressA(activeObj.P_lpBara)} | r = ${activeObj.pressureRatio.toFixed(3)} vs r_c = ${activeObj.criticalPressureRatio.toFixed(3)}${Number.isFinite(activeObj.F2) ? ` | F₂ = ${activeObj.F2.toFixed(4)}` : ''} (${activeObj.flowRegime})`
+          : `P_HP = ${fmtPressA(activeObj.P_hpBara)} → P_LP,rel = ${fmtPressA(activeObj.P_lpBara)} (${activeObj.flowRegime || 'LIQUID'})`);
       const dTxt = isUSC() ? `${U.mmToIn(activeObj.tubeIdMm).toFixed(3)} in (${activeObj.tubeIdMm.toFixed(1)} mm)` : `${activeObj.tubeIdMm.toFixed(1)} mm`;
+      const dispCard = activeObj.lpSideLiquidFull && Number.isFinite(activeObj.displacedLpVolM3Hr) ? `
+        <div class="eq-step-card" style="border-left-color:var(--warn-dot);background:var(--warn-bg);">
+          <div class="eq-step-header" style="color:var(--warn-text);">3. LP Liquid-Full Displacement &amp; Dynamic Transient Check (API 521 §4.4.14)</div>
+          <div class="eq-symbolic">Displaced LP liquid rate = V̇_HP_at_LP × ρ_LP   (size PSV for governing of HP inflow vs. displaced LP liquid)</div>
+          <div class="eq-substitution">Displaced LP Volume = ${isUSC() ? `${U.m3HrToGpm(activeObj.displacedLpVolM3Hr).toFixed(1)} gpm (${activeObj.displacedLpVolM3Hr.toFixed(1)} m³/h)` : `${activeObj.displacedLpVolM3Hr.toFixed(1)} m³/h`} · Displaced LP Mass = ${fmtFlow(activeObj.displacedLpLiquidKgHr)}</div>
+          <div class="eq-result" style="color:var(--warn-text);">⚠ ${escapeHtml(activeObj.dynamicWarning)}</div>
+        </div>` : '';
       traceEl.innerHTML = `
         <div class="eq-step-card">
           <div class="eq-step-header">1. Double-Ended Guillotine Tube Break Area (2 × A_tube)</div>
           <div class="eq-symbolic">A_break = 2 × (π / 4) × d_tube²</div>
           <div class="eq-substitution">d_tube = ${dTxt} → Single Tube = ${fmtArea(activeObj.singleTubeAreaMm2)}</div>
-          <div class="eq-result">A_break = ${fmtArea(activeObj.totalBreakAreaMm2)} (Cd = ${activeObj.Cd})</div>
+          <div class="eq-result">A_break = ${fmtArea(activeObj.totalBreakAreaMm2)} (Cd = ${activeObj.Cd.toFixed(2)})</div>
         </div>
         <div class="eq-step-card">
           <div class="eq-step-header">2. HP-to-LP Orifice Discharge Relief Load (API 521 §4.4.14)</div>
@@ -2578,20 +2825,24 @@
           <div class="eq-substitution">${trSub}</div>
           <div class="eq-result">W_tube = ${fmtFlow(activeObj.reliefRateKgHr)}${activeObj.warning ? ' — ⚠ ' + escapeHtml(activeObj.warning) : ''}</div>
         </div>
+        ${dispCard}
       `;
     } else if (activeObj.scenarioKey === 'fire_gas') {
+      const fPrimeStr = isUSC()
+        ? `F′_calc = ${activeObj.fPrimeUscCalc.toFixed(5)} → F′_used = ${activeObj.fPrimeUscUsed.toFixed(5)} (API 521 floor ≥ 0.01 USC)`
+        : `F′_calc = ${activeObj.fPrimeSiCalc.toFixed(1)} → F′_used = ${activeObj.fPrimeSiUsed.toFixed(1)} (API 521 floor ≥ 182 SI / 0.01 USC)`;
       traceEl.innerHTML = `
         <div class="eq-step-card">
-          <div class="eq-step-header">1. Gas Temperature at Relieving Pressure</div>
-          <div class="eq-symbolic">T₁ = T_n × P₁ / P_n</div>
-          <div class="eq-substitution">P₁ = ${fmtPressA(activeObj.P1Bara)} (21% OP), P_n = ${fmtPressA(activeObj.PnBara)}</div>
-          <div class="eq-result">T₁ = ${activeObj.T1R.toFixed(1)} °R (${fmtTemp(activeObj.T1C)}), T_w = ${activeObj.TwR.toFixed(1)} °R</div>
+          <div class="eq-step-header">1. Gas Temperature at Relieving Pressure &amp; API 521 F′ Factor</div>
+          <div class="eq-symbolic">T₁ = T_n × P₁ / P_n   |   F′_USC = max(0.01, [0.1406 / (C·Kd)] × (T_w − T₁)^1.25 / T₁^0.6506)</div>
+          <div class="eq-substitution">P₁ = ${fmtPressA(activeObj.P1Bara)} (21% OP), P_n = ${fmtPressA(activeObj.PnBara)} · k = ${(activeObj.kUsed || 1.3).toFixed(2)}, C = ${(activeObj.C_USC || 347).toFixed(1)}, Kd = ${(activeObj.kdUsed || 0.975).toFixed(3)}</div>
+          <div class="eq-result">T₁ = ${activeObj.T1R.toFixed(1)} °R (${fmtTemp(activeObj.T1C)}), T_w = ${activeObj.TwR.toFixed(1)} °R · ${fPrimeStr}</div>
         </div>
         <div class="eq-step-card">
-          <div class="eq-step-header">2. Unwetted Vessel Relief Load (API 521 §4.4.13.2.7)</div>
-          <div class="eq-symbolic">W (lb/h) = 0.2772 × √(M × P₁) × A' × (T_w − T₁)^1.25 / T₁^1.1506</div>
-          <div class="eq-substitution">A' = ${isUSC() ? `${activeObj.exposedAreaFt2.toFixed(1)} ft² (${activeObj.exposedAreaM2.toFixed(1)} m²)` : `${activeObj.exposedAreaM2.toFixed(1)} m² (${activeObj.exposedAreaFt2.toFixed(1)} ft²)`}</div>
-          <div class="eq-result">W = ${fmtFlow(activeObj.reliefRateKgHr)}${activeObj.wallTempWarning ? ' — ⚠ ' + activeObj.wallTempWarning : ''}</div>
+          <div class="eq-step-header">2. Unwetted Vessel Relief Area &amp; Equivalent Load (API 521 §4.4.13.2.7)</div>
+          <div class="eq-symbolic">${isUSC() ? 'A (in²) = F′_USC × A′ (ft²) / √P₁(psia)   |   W (lb/h) = 0.1406 × √(M·P₁) × A′ × (T_w − T₁)^1.25 / T₁^1.1506' : 'A (mm²) = F′_SI × A′ (m²) / √P₁(kPaa)   |   W (kg/h) = 0.2772 × √(M·P₁_kPaa) × A′_m² × (T_w,K − T₁,K)^1.25 / T₁,K^1.1506'}</div>
+          <div class="eq-substitution">A′ = ${isUSC() ? `${activeObj.exposedAreaFt2.toFixed(1)} ft² (${activeObj.exposedAreaM2.toFixed(1)} m²)` : `${activeObj.exposedAreaM2.toFixed(1)} m² (${activeObj.exposedAreaFt2.toFixed(1)} ft²)`} → Direct API 521 Area A = ${fmtArea(activeObj.reqAreaMm2Direct)}</div>
+          <div class="eq-result">W = ${fmtFlow(activeObj.reliefRateKgHr)}${activeObj.wallTempWarning ? ' — ⚠ ' + escapeHtml(activeObj.wallTempWarning) : ''}</div>
         </div>
       `;
     } else if (activeObj.scenarioKey === 'blocked_outlet') {
@@ -2610,14 +2861,16 @@
         </div>
       `;
     } else if (activeObj.scenarioKey === 'abnormal_heat') {
+      const isCleanAbn = activeObj.dutyBasis === 'clean_valve_limited';
       const qNormU = U.kwToMmbtuHr(activeObj.normalDutyKw);
+      const qMaxU = U.kwToMmbtuHr(activeObj.maxAbnormalDutyKw ?? activeObj.maxCleanValveDutyKw ?? activeObj.normalDutyKw);
       const qCondU = U.kwToMmbtuHr(activeObj.condenserCreditKw);
       const lamU = U.kjKgToBtuLb(activeObj.latentHeatKjKg);
       traceEl.innerHTML = isUSC() ? `
         <div class="eq-step-card">
-          <div class="eq-step-header">1. Abnormal Reboiler / Heater Fail-Open Duty (API 521 §4.4.5)</div>
-          <div class="eq-symbolic">Q_net = max(0, Q_normal × F_surge − Q_cond,credit)</div>
-          <div class="eq-substitution">Q_abn = ${qNormU.toFixed(2)} MMBTU/hr × ${activeObj.abnormalSurgeFactor.toFixed(2)} − ${qCondU.toFixed(2)} MMBTU/hr = ${activeObj.netHeatDutyMmbtuHr.toFixed(2)} MMBTU/hr (${activeObj.netHeatDutyKw.toFixed(1)} kW)</div>
+          <div class="eq-step-header">1. Abnormal Reboiler / Heater Fail-Open Duty (API 521 §4.4.5 — ${isCleanAbn ? 'Clean Exchanger / Valve-Limited' : 'Screening Multiplier'})</div>
+          <div class="eq-symbolic">${isCleanAbn ? 'Q_net = max(0, Q_max,clean/valve − Q_cond,credit)' : 'Q_net = max(0, Q_normal × F_surge − Q_cond,credit)'}</div>
+          <div class="eq-substitution">${isCleanAbn ? `Q_net = ${qMaxU.toFixed(2)} − ${qCondU.toFixed(2)} = ${activeObj.netHeatDutyMmbtuHr.toFixed(2)} MMBTU/hr (${activeObj.netHeatDutyKw.toFixed(1)} kW)` : `Q_abn = ${qNormU.toFixed(2)} MMBTU/hr × ${activeObj.abnormalSurgeFactor.toFixed(2)} − ${qCondU.toFixed(2)} MMBTU/hr = ${activeObj.netHeatDutyMmbtuHr.toFixed(2)} MMBTU/hr (${activeObj.netHeatDutyKw.toFixed(1)} kW)`}</div>
           <div class="eq-result">Q_net = ${activeObj.netHeatDutyMmbtuHr.toFixed(2)} MMBTU/hr</div>
         </div>
         <div class="eq-step-card">
@@ -2628,9 +2881,9 @@
         </div>
       ` : `
         <div class="eq-step-card">
-          <div class="eq-step-header">1. Abnormal Reboiler / Heater Fail-Open Duty (API 521 §4.4.5)</div>
-          <div class="eq-symbolic">Q_net = max(0, Q_normal × F_surge − Q_cond,credit)</div>
-          <div class="eq-substitution">Q_abn = ${activeObj.normalDutyKw.toFixed(0)} kW × ${activeObj.abnormalSurgeFactor.toFixed(2)} − ${activeObj.condenserCreditKw.toFixed(0)} kW = ${activeObj.netHeatDutyKw.toFixed(1)} kW (${activeObj.netHeatDutyMmbtuHr.toFixed(2)} MMBTU/hr)</div>
+          <div class="eq-step-header">1. Abnormal Reboiler / Heater Fail-Open Duty (API 521 §4.4.5 — ${isCleanAbn ? 'Clean Exchanger / Valve-Limited' : 'Screening Multiplier'})</div>
+          <div class="eq-symbolic">${isCleanAbn ? 'Q_net = max(0, Q_max,clean/valve − Q_cond,credit)' : 'Q_net = max(0, Q_normal × F_surge − Q_cond,credit)'}</div>
+          <div class="eq-substitution">${isCleanAbn ? `Q_net = ${(activeObj.maxAbnormalDutyKw || 0).toFixed(0)} kW − ${activeObj.condenserCreditKw.toFixed(0)} kW = ${activeObj.netHeatDutyKw.toFixed(1)} kW (${activeObj.netHeatDutyMmbtuHr.toFixed(2)} MMBTU/hr)` : `Q_abn = ${activeObj.normalDutyKw.toFixed(0)} kW × ${activeObj.abnormalSurgeFactor.toFixed(2)} − ${activeObj.condenserCreditKw.toFixed(0)} kW = ${activeObj.netHeatDutyKw.toFixed(1)} kW (${activeObj.netHeatDutyMmbtuHr.toFixed(2)} MMBTU/hr)`}</div>
           <div class="eq-result">Q_net = ${activeObj.netHeatDutyKw.toFixed(1)} kW</div>
         </div>
         <div class="eq-step-card">
@@ -3136,6 +3389,10 @@
     if (scenObj.phaseForScen) {
       state.tag.fluidPhase = scenObj.phaseForScen;
     }
+    if (scenObj.scenarioKey === 'tube_rupture' && scenObj.hpFluidPhase === 'flashing' && Number.isFinite(scenObj.omegaUsed)) {
+      state.tag.omegaParam = scenObj.omegaUsed;
+      state.tag.omegaSource = 'manual';
+    }
     syncTagToDomInputs();
     recomputeAll();
     switchTab('tab-sizing');
@@ -3191,15 +3448,34 @@
       'inpMw', 'inpK', 'inpZ', 'inpRhoLiq', 'inpVisc', 'inpSteamSh', 'inpOmega',
       'inpFlowRate', 'inpRelievingTemp', 'inpOpPressure', 'inpSetPressure',
       'inpOverpressurePct', 'inpCustomOverpressurePct', 'inpAtmPressure',
-      'inpSuperBack', 'inpBuiltUpBack', 'inpKdOverride', 'inpManualKb', 'inpVendorArea'
+      'inpSuperBack', 'inpSuperBackConst', 'inpBuiltUpBack', 'inpKdOverride', 'inpManualKb', 'inpVendorArea'
     ];
     const invalidFields = new Set((sizing.validationErrors || []).map(e => e.field));
     if (invalidFields.has('inpOverpressurePct')) invalidFields.add('inpCustomOverpressurePct');
-    if (isDpInvalid) { invalidFields.add('inpSuperBack'); invalidFields.add('inpBuiltUpBack'); }
+    if (isDpInvalid) { invalidFields.add('inpSuperBack'); invalidFields.add('inpSuperBackConst'); invalidFields.add('inpBuiltUpBack'); }
+    if (sizing.invalidCode === 'INVALID_CDTP') { invalidFields.add('inpSuperBackConst'); invalidFields.add('inpSetPressure'); }
     step2FieldIds.forEach(id => {
       const el = document.getElementById(id);
       if (el) el.classList.toggle('input-invalid', invalidFields.has(id));
     });
+
+    // Live CDTP inline hint right under Constant Superimposed Backpressure
+    const cdtpHint = document.getElementById('cdtpInlineHint');
+    if (cdtpHint) {
+      const pConst = Number(sizing.P_backConstBarg) || 0;
+      if (pConst > 0 && Number.isFinite(sizing.cdtpBarg)) {
+        cdtpHint.style.display = 'block';
+        if (state.tag.valveType === 'conventional') {
+          cdtpHint.textContent = `CDTP = P_set − P_bs,const = ${fmtPressG(sizing.cdtpBarg, 2)} (API 520 §5.3.3.1: constant BP compensated in CDTP; limit checked on Var+BU)`;
+          cdtpHint.style.color = sizing.cdtpBarg <= 0 ? 'var(--fail-text)' : 'var(--accent-primary)';
+        } else {
+          cdtpHint.textContent = `Balanced/Pilot: CDTP = P_set (${fmtPressG(sizing.P_setBarg, 2)}); total P_bt includes P_bs,const`;
+          cdtpHint.style.color = 'var(--text-muted)';
+        }
+      } else {
+        cdtpHint.style.display = 'none';
+      }
+    }
 
     renderHdiCompare(sizing);
     const omegaNote = document.getElementById('omegaSourceNote');
@@ -3264,8 +3540,11 @@
         : `Overpressure = ${Number.isFinite(sizing.overpressurePct) ? sizing.overpressurePct : '—'}%`);
 
     document.getElementById('resP2Primary').textContent = Number.isFinite(sizing.P_backBarg) ? fmtPressG(sizing.P_backBarg) : '—';
+    const hasConstBp = (Number(sizing.P_backConstBarg) || 0) > 0;
     document.getElementById('resP2Secondary').textContent = Number.isFinite(sizing.backpressurePctOfSet)
-      ? `${sizing.backpressurePctOfSet.toFixed(1)}% of P_set (P₂/P₁ = ${sizing.absBackpressureRatio.toFixed(3)})`
+      ? (state.tag.valveType === 'conventional' && hasConstBp
+        ? `Var+BU: ${sizing.varPlusBuiltBackPctOfSet.toFixed(1)}% · Tot: ${sizing.backpressurePctOfSet.toFixed(1)}% · CDTP ${fmtPressG(sizing.cdtpBarg, 2)}`
+        : `${sizing.backpressurePctOfSet.toFixed(1)}% of P_set (P₂/P₁ = ${sizing.absBackpressureRatio.toFixed(3)})`)
       : '—';
 
     document.getElementById('resFactorsMain').textContent = `Kd=${sizing.Kd.toFixed(3)}${sizing.kdIsCustom ? '*' : ''} · Kb=${sizing.Kb.toFixed(3)}`;
@@ -3381,8 +3660,8 @@
         <line x1="165" y1="12" x2="165" y2="108" stroke="#0f172a" stroke-width="3" />
         <path d="M146,34 L184,41 L146,48 L184,55 L146,62 L184,69 L146,76" fill="none" stroke="#0284c7" stroke-width="2.8" />
         <text x="275" y="42" text-anchor="middle" fill="#0f172a" font-size="9.5" font-weight="800" font-family="JetBrains Mono">CONVENTIONAL BONNET</text>
-        <text x="275" y="56" text-anchor="middle" fill="#d97706" font-size="9" font-weight="700" font-family="JetBrains Mono">P_bt acts on Disc Back</text>
-        <text x="275" y="70" text-anchor="middle" fill="#64748b" font-size="8.5" font-family="JetBrains Mono">Limit: P_bt ≤ ${sizing.overpressurePct}% of P_set</text>
+        <text x="275" y="56" text-anchor="middle" fill="#d97706" font-size="9" font-weight="700" font-family="JetBrains Mono">Var+BU acts on Disc Back</text>
+        <text x="275" y="70" text-anchor="middle" fill="#64748b" font-size="8.2" font-family="JetBrains Mono">Var+BU ≤ ${sizing.overpressurePct}% · Const in CDTP</text>
       `;
     } else if (vtype === 'bellows') {
       upperInternals = `
@@ -3689,16 +3968,26 @@
     });
 
     // Outlet Metrics Grid
+    const isConvHyd = state.tag.valveType === 'conventional';
+    const hasConstHyd = (hyd.outlet.superimposedBackConstBarg || 0) > 0;
+    const superSubTxt = hasConstHyd
+      ? `Var: ${fmtPressG(hyd.outlet.superimposedBackVarBarg, 2)} · Const: ${fmtPressG(hyd.outlet.superimposedBackConstBarg, 2)}`
+      : `Superimposed: ${fmtPressG(hyd.outlet.superimposedBackBarg, 2)}`;
+    const bpMainPct = isConvHyd && hasConstHyd ? hyd.outlet.varPlusBuiltBackPctOfSet : hyd.outlet.totalBackPctOfSet;
+    const bpMainLabel = isConvHyd && hasConstHyd ? 'Var + Built-Up Backpressure' : 'Total Backpressure (P_bt)';
+    const bpSubTxt = isConvHyd && hasConstHyd
+      ? `Total P_bt: ${fmtPressG(hyd.outlet.totalBackBarg, 2)} (${hyd.outlet.totalBackPctOfSet.toFixed(1)}%) · Var+BU ≤ ${hyd.outlet.maxAllowedBackPct}%`
+      : `${fmtPressG(hyd.outlet.totalBackBarg, 2)} (Allowable ≤ ${hyd.outlet.maxAllowedBackPct}%)`;
     document.getElementById('outletMetricsGrid').innerHTML = `
       <div class="metric-box">
         <span class="metric-box-label">Built-Up Backpressure</span>
         <span class="metric-box-main">${fmtPressG(hyd.outlet.builtUpBackBarg, 2)}</span>
-        <span class="metric-box-sub">Superimposed: ${fmtPressG(hyd.outlet.superimposedBackBarg, 2)}</span>
+        <span class="metric-box-sub">${superSubTxt}</span>
       </div>
       <div class="metric-box">
-        <span class="metric-box-label">Total Backpressure (P_bt)</span>
-        <span class="metric-box-main" style="color:${hyd.outlet.passesBackpressure ? 'var(--pass-text)' : 'var(--fail-text)'};">${hyd.outlet.totalBackPctOfSet.toFixed(1)}% of P_set</span>
-        <span class="metric-box-sub">${fmtPressG(hyd.outlet.totalBackBarg, 2)} (Allowable ≤ ${hyd.outlet.maxAllowedBackPct}%)</span>
+        <span class="metric-box-label">${bpMainLabel}</span>
+        <span class="metric-box-main" style="color:${hyd.outlet.passesBackpressure ? 'var(--pass-text)' : 'var(--fail-text)'};">${bpMainPct.toFixed(1)}% of P_set</span>
+        <span class="metric-box-sub">${bpSubTxt}</span>
       </div>
       <div class="metric-box">
         <span class="metric-box-label">Exit Mach &amp; Velocity</span>
@@ -3723,9 +4012,9 @@
       </div>
       <div class="eq-step-card">
         <div class="eq-step-header">2. Tailpipe Built-Up Backpressure</div>
-        <div class="eq-symbolic">P_bt = P_superimposed + ΔP_out   (vapor density iterated at mean tailpipe pressure)</div>
-        <div class="eq-substitution">P_bt = ${hyd.outlet.superimposedBackBarg.toFixed(2)} + ${hyd.outlet.builtUpBackBarg.toFixed(2)} = ${hyd.outlet.totalBackBarg.toFixed(2)} barg (${hyd.outlet.totalBackPctOfSet.toFixed(1)}% of P_set) · ρ_out,avg = ${hyd.rhoOutletKgM3.toFixed(2)} kg/m³</div>
-        <div class="eq-result">⇒ ${hyd.outlet.passesBackpressure ? 'Within' : 'EXCEEDS'} ${hyd.outlet.maxAllowedBackPct}% limit for selected valve type</div>
+        <div class="eq-symbolic">P_bt = P_bs,const + P_bs,var + ΔP_out   (conventional limit applies to P_bs,var + ΔP_out; P_bs,const is in CDTP)</div>
+        <div class="eq-substitution">P_bt = ${(hyd.outlet.superimposedBackConstBarg || 0).toFixed(2)} + ${(hyd.outlet.superimposedBackVarBarg ?? hyd.outlet.superimposedBackBarg).toFixed(2)} + ${hyd.outlet.builtUpBackBarg.toFixed(2)} = ${hyd.outlet.totalBackBarg.toFixed(2)} barg (${hyd.outlet.totalBackPctOfSet.toFixed(1)}% of P_set · Var+BU = ${(hyd.outlet.varPlusBuiltBackPctOfSet ?? hyd.outlet.totalBackPctOfSet).toFixed(1)}%) · ρ_out,avg = ${hyd.rhoOutletKgM3.toFixed(2)} kg/m³</div>
+        <div class="eq-result">⇒ ${hyd.outlet.passesBackpressure ? 'Within' : 'EXCEEDS'} ${hyd.outlet.maxAllowedBackPct}% ${isConvHyd ? 'Var+BU ' : ''}limit for selected valve type</div>
       </div>
       <div class="eq-step-card">
         <div class="eq-step-header">3. Reaction Force — Open Discharge to Atmosphere (API 520 Part II)</div>
@@ -5109,16 +5398,16 @@
         </tr>
         <tr>
           <td class="ipds-line-no">9</td>
-          <td><strong>Normal Operating Pressure / Set Pressure (P_set)</strong></td>
-          <td class="mono">${Number.isFinite(t.operatingPressureBarg) ? fmtPressG(t.operatingPressureBarg) : '—'} / <strong>${Number.isFinite(sizing.P_setBarg) && sizing.P_setBarg > 0 ? fmtPressG(sizing.P_setBarg) : 'INVALID'}</strong></td>
+          <td><strong>Normal Operating / Set Pressure (P_set) / CDTP</strong></td>
+          <td class="mono">${Number.isFinite(t.operatingPressureBarg) ? fmtPressG(t.operatingPressureBarg) : '—'} / <strong>${Number.isFinite(sizing.P_setBarg) && sizing.P_setBarg > 0 ? fmtPressG(sizing.P_setBarg) : 'INVALID'}</strong>${Number.isFinite(sizing.cdtpBarg) ? ` / CDTP ${fmtPressG(sizing.cdtpBarg)}` : ''}</td>
           <td class="ipds-line-no">10</td>
           <td><strong>Allowed Overpressure % / Relieving Pressure (P₁)</strong></td>
           <td class="mono">${safeFx(sizing.overpressurePct, 1)}% / <strong>${Number.isFinite(sizing.P1_bara) ? fmtPressA(sizing.P1_bara) : '—'}</strong></td>
         </tr>
         <tr>
           <td class="ipds-line-no">11</td>
-          <td><strong>Superimposed / Built-Up / Total Backpressure</strong></td>
-          <td class="mono">${Number.isFinite(t.superimposedBackBarg) ? fmtPressG(t.superimposedBackBarg) : '—'} / ${fmtPressG(hyd.outlet.builtUpBackBarg)} / <strong>${fmtPressG(hyd.outlet.totalBackBarg)} (${hyd.outlet.totalBackPctOfSet.toFixed(1)}%)</strong></td>
+          <td><strong>Superimposed (Var / Const) / Built-Up / Total BP</strong></td>
+          <td class="mono">${Number.isFinite(t.superimposedBackBarg) ? fmtPressG(t.superimposedBackBarg) : '—'} (${fmtPressG(t.superimposedBackConstBarg || 0)} const) / ${fmtPressG(hyd.outlet.builtUpBackBarg)} / <strong>${fmtPressG(hyd.outlet.totalBackBarg)} (${hyd.outlet.totalBackPctOfSet.toFixed(1)}%)</strong></td>
           <td class="ipds-line-no">12</td>
           <td><strong>Relieving Temperature (T₁)</strong></td>
           <td class="mono">${Number.isFinite(sizing.T1_C) ? `${fmtTemp(sizing.T1_C)} (${safeFx(sizing.T1_K, 2)} K)` : 'INVALID'}</td>
@@ -6387,7 +6676,7 @@
       'inpMw', 'inpK', 'inpZ', 'inpRhoLiq', 'inpVisc', 'inpSteamSh', 'inpOmega',
       'selTwoPhaseInlet', 'selOmegaSource', 'inpTpPsat', 'inpTpOmegaS', 'inpTpV0', 'inpTpV9', 'inpTpX0', 'inpTpHfg', 'inpTpVl', 'inpTpVg', 'inpTpCpL', 'chkHdiCompare',
       'inpFlowRate', 'inpRelievingTemp', 'inpOpPressure', 'inpSetPressure',
-      'inpCustomOverpressurePct', 'inpAtmPressure', 'inpSuperBack', 'inpBuiltUpBack',
+      'inpCustomOverpressurePct', 'inpAtmPressure', 'inpSuperBack', 'inpSuperBackConst', 'inpBuiltUpBack',
       'inpKdOverride', 'inpVendorArea', 'inpVendorModel',
       'inpRuptureDisc', 'inpManualKb', 'inpHydFlowBasis',
       'inpInletNps', 'inpInletSch', 'inpInletLength', 'inpInletFittingsK', 'inpInletElev',
@@ -6963,6 +7252,8 @@
         outletNps: hyd.outlet.nps,
         outletLengthM: t.outletLengthM,
         superimposedBackBarg: Number.isFinite(t.superimposedBackBarg) ? Number(t.superimposedBackBarg.toFixed(2)) : 0,
+        superimposedBackConstBarg: Number.isFinite(t.superimposedBackConstBarg) ? Number(t.superimposedBackConstBarg.toFixed(2)) : 0,
+        cdtpBarg: Number.isFinite(sizing.cdtpBarg) ? Number(sizing.cdtpBarg.toFixed(2)) : null,
         builtUpBackBarg: Number(hyd.outlet.builtUpBackBarg.toFixed(3)),
         totalBackBarg: Number(hyd.outlet.totalBackBarg.toFixed(3)),
         totalBackPctOfSet: Number(hyd.outlet.totalBackPctOfSet.toFixed(1)),
@@ -7758,16 +8049,17 @@
       ? `Vendor-Rated Actual Area (${t.vendorModel || 'Certified'})`
       : 'API 526 Standard Effective Area';
     return [
-      R('Software version', `PSVCalc Pro v${E.APP_VERSION || '2.4.0'} (${E.APP_RELEASE_DATE || '2026-11-30'})`, 'text', 0, 'Verified against live benchmark suite'),
+      R('Software version', `PSVCalc Pro v${E.APP_VERSION || '2.5.0'} (${E.APP_RELEASE_DATE || '2026-12-02'})`, 'text', 0, 'Verified against live benchmark suite'),
       R('PSV tag / service', `${t.tagNumber} — ${t.service || ''}`, 'text', 0, t.pidNumber || ''),
       R('Protected equipment', t.equipmentProtected || '—'),
       R('Governing scenario', scenarioLabel(t.governingScenarioKey), 'text', 0, 'API 521 §4 (overpressure causes)'),
       R('Fluid phase', String(t.fluidPhase || '').toUpperCase(), 'text', 0, t.fluidPhase === 'liquid' ? `ρ = ${fx(t.rhoLiqKgM3, 1)} kg/m³, μ = ${t.viscCp} cP` : `MW = ${t.mw}, k = ${t.k}, Z = ${t.z}`),
       R('Required relief rate W', t.flowRateKgHr, 'flow', 0, 'Relief load from API 521 scenario'),
       R('Set pressure P_set', t.setPressureBarg, 'pressG', 2, 'Set ≤ MAWP', 1),
+      R('Cold differential test pressure (CDTP)', s.cdtpBarg, 'pressG', 2, t.valveType === 'conventional' ? 'P_set − P_bs,const (API 520 §5.3.3.1)' : 'P_set (constant BP balanced)', 1),
       R('Allowable overpressure', t.overpressurePct, 'pct', 1, 'Accumulation 3 / 10 / 16 / 21 % or custom (ASME I / VIII-1, API 520-1)'),
       R('Relieving pressure P₁', s.P1_bara, 'pressA', 3, 'P₁ = P_set + ΔP_over + P_atm', 2),
-      R('Total backpressure', s.P_backBarg, 'pressG', 2, 'Superimposed + built-up', 1),
+      R('Total backpressure', s.P_backBarg, 'pressG', 2, `Var ${fmtPressG(s.P_backVarBarg || 0, 2)} + Const ${fmtPressG(s.P_backConstBarg || 0, 2)} + Built-up`, 1),
       R('Flow regime', s.flowRegime || '—', 'text', 0, Number.isFinite(s.Pcf_bara) ? `P_cf = ${fmtPressA(s.Pcf_bara, 3)} (API 520-1 critical-flow ratio)` : ''),
       R('Sizing basis', basisTxt, 'text', 0, s.kdIsCustom ? 'Custom vendor-certified Kd applied' : 'Preliminary API 520 effective Kd'),
       R('Kd / Kb / Kc / Kv', `${fx(s.Kd, 3)} / ${fx(s.Kb, 3)} / ${fx(s.Kc, 2)} / ${fx(s.Kv, 3)}`, 'text', 0, 'API 520-1 §5.6–5.9 correction factors'),

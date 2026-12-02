@@ -239,12 +239,19 @@
     args = args || {};
     const { FP, err } = fpOrError(); if (err) return err;
     const fluid = args.fluid || {};
-    const P1 = num(args.P1_bara, NaN), T0 = num(args.T0_C, NaN), Q = num(args.fireHeatKw, NaN);
+    const P1 = num(args.P1_bara, NaN), T0 = num(args.T0_C, NaN);
+    const heatInputBasis = args.heatInputBasis === 'vessel_area' ? 'vessel_area' : 'manual_duty';
+    const exposedAreaM2 = num(args.exposedAreaM2, NaN);
+    const drainageAdequate = args.drainageAdequate !== false;
+    const envFactorF = Math.max(0.01, num(args.envFactorF, 1.0));
+    const Q = (heatInputBasis === 'vessel_area' && Number.isFinite(exposedAreaM2) && exposedAreaM2 > 0)
+      ? (drainageAdequate ? 43.2 : 70.9) * envFactorF * Math.pow(exposedAreaM2, 0.82)
+      : num(args.fireHeatKw, NaN);
     const tMaxC = num(args.tMaxC, 593), dT = Math.max(0.5, num(args.dT_C, 10));
     const m0 = Number.isFinite(Number(args.fluidMassKg)) && Number(args.fluidMassKg) > 0 ? Number(args.fluidMassKg) : null;
     const Kd = num(args.Kd, 0.975), Kb = num(args.Kb, 1), Kc = num(args.Kc, 1);
     const warnings = [], trace = [];
-    if (!(P1 > 0) || !Number.isFinite(T0) || !(Q > 0)) return { ok: false, error: 'P1_bara, T0_C and fireHeatKw > 0 are required.', warnings, trace };
+    if (!(P1 > 0) || !Number.isFinite(T0) || !(Q > 0)) return { ok: false, error: 'P1_bara, T0_C and positive heat input (or exposedAreaM2) are required.', warnings, trace };
     if (!(tMaxC > T0)) return { ok: false, error: 'tMaxC must exceed T0_C.', warnings, trace };
     const pc = FP.pseudoCritical(fluid);
     if (!pc.ok) return { ok: false, error: pc.error, warnings, trace };
@@ -284,10 +291,44 @@
     const gov = steps[gi];
     const first = steps[0];
 
+    // Optional API 521 §4.4.13.2.7 Unwetted Gas-Filled F' Screening Cross-Check whenever exposedAreaM2 is supplied
+    let fPrimeCrossCheck = null;
+    if (Number.isFinite(exposedAreaM2) && exposedAreaM2 > 0) {
+      const AsFt2 = exposedAreaM2 * 10.7639104;
+      const P1Psia = P1 * 14.5037738;
+      const T1R = (T0 + 273.15) * 1.8;
+      const TwR = (tMaxC + 273.15) * 1.8;
+      const dTR = Math.max(0, TwR - T1R);
+      const kRef = Math.max(1.01, gov.kUsed || 1.3);
+      const C_USC = 520.0 * Math.sqrt(kRef * Math.pow(2.0 / (kRef + 1.0), (kRef + 1.0) / (kRef - 1.0)));
+      const fPrimeCalc = dTR > 0 ? (0.1406 / (C_USC * Kd)) * Math.pow(dTR, 1.25) / Math.pow(T1R, 0.6506) : 0;
+      const fPrimeUsed = Math.max(0.01, fPrimeCalc);
+      const areaIn2 = (fPrimeUsed * AsFt2) / Math.sqrt(P1Psia);
+      const areaMm2 = areaIn2 * 645.16;
+      const wLbHr = (C_USC * Kd * P1Psia * areaIn2) / Math.sqrt(T1R / Math.max(2, gov.mw));
+      fPrimeCrossCheck = {
+        exposedAreaM2,
+        exposedAreaFt2: AsFt2,
+        fPrimeUscCalc: fPrimeCalc,
+        fPrimeUscUsed: fPrimeUsed,
+        fPrimeMinApplied: fPrimeCalc < 0.01,
+        areaIn2,
+        areaMm2,
+        W_lbHr: wLbHr,
+        W_kgHr: wLbHr / 2.20462262
+      };
+    }
+
     trace.push(step('1. Pseudo-critical check (Kay\'s rule)',
       'P_pc = Σ z_i·P_c,i,  T_pc = Σ z_i·T_c,i;  supercritical / dense-phase if P1 ≥ P_pc',
       `P_pc = ${f(pc.ppcBar, 2)} bar, T_pc = ${f(pc.tpcK - 273.15, 2)} °C, P1 = ${f(P1, 2)} bara`,
       isSupercritical ? 'P1 ≥ P_pc → supercritical / dense single-phase fluid (no latent heat; expansion-driven relief)' : 'P1 < P_pc → subcritical pressure (check for two-phase states)'));
+    if (heatInputBasis === 'vessel_area') {
+      trace.push(step('1b. Fire heat input from exposed vessel area (API 521 §4.4.13)',
+        `Q (kW) = ${drainageAdequate ? '43.2' : '70.9'} · F · A^0.82`,
+        `Q = ${drainageAdequate ? '43.2' : '70.9'} · ${f(envFactorF, 2)} · (${f(exposedAreaM2, 1)} m²)^0.82`,
+        `Q = ${f(Q, 1)} kW (${f(Q * 0.00341214, 2)} MMBTU/hr)`));
+    }
     trace.push(step('2. Relief rate from isobaric thermal expansion (energy balance at constant P)',
       'W = Q·β_T / Cp,   β_T = (1/v)·(∂v/∂T)_P  (central difference, ±0.5 K, PR EOS),  Cp = isobaric mass heat capacity (PR)',
       `At T0 = ${f(first.T_C, 1)} °C: β_T = ${g(first.betaT_perK, 5)} 1/K, Cp = ${f(first.cpMass, 1)} J/(kg·K), Q = ${f(Q, 1)} kW → W = ${f(QW, 0)}·${g(first.betaT_perK, 5)}/${f(first.cpMass, 1)}`,
@@ -296,13 +337,20 @@
       'A = W / (Kd·Kb·Kc·G),  G = P1·√(k·M/(Z·R·T))·(2/(k+1))^((k+1)/(2(k−1)))   [W kg/s, P1 Pa, M kg/mol, R = 8.314 J/(mol·K)]',
       `Governing step T = ${f(gov.T_C, 1)} °C: W = ${f(gov.W_kgHr, 1)} kg/h, M = ${f(gov.mw, 2)} g/mol, Z = ${f(gov.Z, 4)}, k = ${f(gov.kUsed, 4)} (n_s real), Kd = ${Kd}, Kb = ${Kb}, Kc = ${Kc}`,
       `G = ${f(gov.G_kgM2s, 1)} kg/(m²·s) → A_req = ${f(gov.areaMm2, 2)} mm² (${f(gov.areaMm2 / 645.16, 4)} in²)  — governing (max over steps)`));
-    if (m0) trace.push(step('4. Heat-up time estimate',
+    if (fPrimeCrossCheck) {
+      trace.push(step('4. API 521 §4.4.13.2.7 Unwetted Gas-Filled F′ Screening Cross-Check',
+        'F′_USC = max(0.01, (0.1406/(C·Kd))·(T_w − T₁)^1.25 / T₁^0.6506) ;  A = F′·A′ / √P₁',
+        `A′ = ${f(fPrimeCrossCheck.exposedAreaFt2, 1)} ft² (${f(exposedAreaM2, 1)} m²), F′_USC = ${f(fPrimeCrossCheck.fPrimeUscUsed, 5)}${fPrimeCrossCheck.fPrimeMinApplied ? ' (0.01 floor applied)' : ''}`,
+        `API 521 F′ Screening: A_req = ${f(fPrimeCrossCheck.areaMm2, 1)} mm² (${f(fPrimeCrossCheck.areaIn2, 4)} in²), W = ${f(fPrimeCrossCheck.W_kgHr, 0)} kg/h — compare with PR-EOS A_req = ${f(gov.areaMm2, 1)} mm²`));
+    }
+    if (m0) trace.push(step(`${fPrimeCrossCheck ? '5' : '4'}. Heat-up time estimate`,
       'Δt_i = m_i·Cp_i·ΔT / Q,  m_i = m0·ρ_i/ρ0 (constant-pressure vessel inventory)',
       `m0 = ${f(m0, 1)} kg, ρ0 = ${f(rho0, 2)} kg/m³, Q = ${f(Q, 1)} kW`,
       `Time to reach ${f(steps[steps.length - 1].T_C, 1)} °C ≈ ${f(steps[steps.length - 1].tCum_s / 60, 1)} min; time to governing step ≈ ${f(gov.tCum_s / 60, 1)} min`));
 
-    return { ok: true, isSupercritical, pseudoCritical: pc, steps, governing: Object.assign({ index: gi }, gov), Kd, Kb, Kc, fireHeatKw: Q, P1_bara: P1,
-      stoppedTwoPhaseAtC: twoPhaseAt, warnings, trace };
+    return { ok: true, isSupercritical, pseudoCritical: pc, steps, governing: Object.assign({ index: gi }, gov), Kd, Kb, Kc,
+      heatInputBasis, exposedAreaM2: Number.isFinite(exposedAreaM2) ? exposedAreaM2 : null, fireHeatKw: Q, P1_bara: P1,
+      fPrimeCrossCheck, stoppedTwoPhaseAtC: twoPhaseAt, warnings, trace };
   }
 
   const api = { calcHdiMassFlux, requiredAreaMm2FromG, calcOmegaTwoPointEos, calcOmegaSaturatedEos, calcSupercriticalFire, gasCriticalAreaMm2 };

@@ -17,12 +17,23 @@
  */
 
 const PSVEngine = (() => {
-  const APP_VERSION = '2.4.1';
-  const APP_RELEASE_DATE = '2026-11-30';
+  const APP_VERSION = '2.5.0';
+  const APP_RELEASE_DATE = '2026-12-02';
   const ENGINEERING_DISCLAIMER =
     'PRELIMINARY ENGINEERING SIZING ONLY — PSVCalc Pro is intended for preliminary sizing, screening, and independent cross-checking. Always verify results against current published editions of API 520, API 521, API 526, API 610, ASME BPVC, and IEC 60534, and confirm final valve selection with vendor-certified capacities and actual orifice areas. Final design responsibility rests with the Engineer of Record.';
 
   const VERSION_CHANGELOG = [
+    {
+      version: '2.5.0',
+      date: '2026-12-02',
+      highlights: [
+        'Fixed API 521 §4.4.13.2.7 gas-filled vessel fire constant (0.1406 USC / 0.2772 SI; removed 1.97× constant mismatch) and enforced the mandatory F\' >= 0.01 (USC) / 182 (SI) floor.',
+        'Split superimposed backpressure into Variable (P_bs,var) and Constant (P_bs,const): conventional PSV backpressure limits now evaluate built-up + variable superimposed only, with live CDTP = P_set - P_bs,const calculation.',
+        'Upgraded Tube Rupture (1F) with flashing two-phase liquid (Leung omega), editable Cd (0.60–1.00), LP liquid-full displacement check, and API 521 §4.4.14 high-dP dynamic surge warning.',
+        'Upgraded Column Unbalanced Heat (1J) with net stream enthalpy, live stripping steam, air-cooler natural-convection residual duty %, and Single-Fan Failure upset; upgraded Abnormal Heat (1G) with direct Clean-Exchanger / Wide-Open Valve duty basis.',
+        'Upgraded Supercritical Fire (1I) with exposed-area pool-fire heat input and API 521 F\' cross-check, added wetted-fire < 115 kJ/kg (50 Btu/lb) near-critical warning, and expanded live Validation Benchmarks to 11/11.'
+      ]
+    },
     {
       version: '2.4.1',
       date: '2026-11-30',
@@ -450,7 +461,11 @@ const PSVEngine = (() => {
 
     // Relief rate W (kg/h) = (Q_kW * 3600) / latentHeat (kJ/kg)
     const lambda = Math.max(10, Number(latentHeatKjKg));
+    const latentHeatBtuLb = Units.kjKgToBtuLb(lambda);
     const reliefRateKgHr = (heatDutyKw * 3600.0) / lambda;
+    const nearCriticalWarning = lambda < 115.0
+      ? `Latent heat (${lambda.toFixed(1)} kJ/kg = ${latentHeatBtuLb.toFixed(1)} Btu/lb) is below 115 kJ/kg (50 Btu/lb). Near the critical point, API 521 §4.4.13.2.4 notes that the latent-heat boiling method loses validity — use Step 1I (Supercritical EOS) or API 521's 115 kJ/kg (50 Btu/lb) lower-bound approximation when rigorous data are unavailable.`
+      : '';
 
     return {
       scenarioKey: 'fire_liquid',
@@ -470,6 +485,8 @@ const PSVEngine = (() => {
       heatDutyKw,
       heatDutyMmbtuHr: Units.kwToMmbtuHr(heatDutyKw),
       latentHeatKjKg: lambda,
+      latentHeatBtuLb,
+      nearCriticalWarning,
       reliefRateKgHr,
       reliefRateLbHr: Units.kgHrToLbHr(reliefRateKgHr),
       geometryFormulaNote
@@ -477,10 +494,13 @@ const PSVEngine = (() => {
   }
 
   /**
-   * 3B. External Fire — Unwetted / Gas-Filled Vessel (API 521 §4.4.13.2.7, USC form)
-   *   T1 (°R) = Tn × P1 / Pn               (gas temperature at relieving pressure)
-   *   W (lb/h) = 0.2772 × √(M × P1) × A' × (Tw − T1)^1.25 / T1^1.1506
-   *   A' = exposed surface area (ft²), P1 = relieving pressure (psia), Tw = max wall temp (°R)
+   * 3B. External Fire — Unwetted / Gas-Filled Vessel (API 521 §4.4.13.2.7)
+   *   T1 (°R) = Tn × P1 / Pn
+   *   F'_USC = (0.1406 / (C_USC × Kd)) × (Tw − T1)^1.25 / T1^0.6506,   F'_USC ≥ 0.01 (API 521 floor)
+   *   A (in²) = F'_USC × A' (ft²) / √P1 (psia)
+   *   Equivalent mass rate:
+   *     USC: W (lb/h) = 0.1406 × √(M × P1) × A' × (Tw − T1)^1.25 / T1^1.1506  (when F' ≥ 0.01)
+   *     SI:  W (kg/h) = 0.2772 × √(M × P1_kPaa) × A'_m² × (Tw_K − T1_K)^1.25 / T1_K^1.1506
    * Assumes an uninsulated vessel, no credit for firefighting.
    */
   function calcFireGasVessel(params) {
@@ -491,10 +511,13 @@ const PSVEngine = (() => {
       atmPressureBara = 1.01325,
       normalGasTempC = 65.0,
       maxWallTempC = 593.0, // 1100 °F recommended carbon steel limit
-      mw = 28.0
+      mw = 28.0,
+      k = 1.30,
+      kd = 0.975
     } = params;
 
-    const AsFt2 = Math.max(0.1, Number(exposedAreaM2)) * 10.76391;
+    const AsM2 = Math.max(0.01, Number(exposedAreaM2));
+    const AsFt2 = AsM2 * 10.7639104;
     const P1Bara = Number(setPressureBarg) * 1.21 + Number(atmPressureBara);
     const PnBara = Math.max(0.1, Number(operatingPressureBarg) + Number(atmPressureBara));
     const P1Psia = Units.barToPsi(P1Bara);
@@ -502,16 +525,39 @@ const PSVEngine = (() => {
     const T1R = TnR * (P1Bara / PnBara);
     const TwR = Units.cToR(Number(maxWallTempC));
     const MW = Math.max(2, Number(mw));
+    const K = (Number.isFinite(Number(k)) && Number(k) > 1.01) ? Number(k) : 1.30;
+    const Kd = (Number.isFinite(Number(kd)) && Number(kd) > 0.1 && Number(kd) <= 1.0) ? Number(kd) : 0.975;
     const dT = Math.max(0, TwR - T1R);
 
-    const wLbHr = 0.2772 * Math.sqrt(MW * P1Psia) * AsFt2 * Math.pow(dT, 1.25) / Math.pow(T1R, 1.1506);
+    const C_USC = 520.0 * Math.sqrt(K * Math.pow(2.0 / (K + 1.0), (K + 1.0) / (K - 1.0)));
+    const fPrimeUscCalc = dT > 0
+      ? (0.1406 / (C_USC * Kd)) * Math.pow(dT, 1.25) / Math.pow(T1R, 0.6506)
+      : 0;
+    const fPrimeMinApplied = fPrimeUscCalc < 0.01;
+    const fPrimeUscUsed = Math.max(0.01, fPrimeUscCalc);
+    // Exact SI F' conversion for A(mm²) = F'_SI · A'(m²) / √P1(kPaa): 0.01 USC -> 182.35 SI (API 521 uses 182)
+    const fPrimeSiCalc = fPrimeUscCalc * 18235.0;
+    const fPrimeSiUsed = fPrimeUscUsed * 18235.0;
+
+    const reqAreaIn2Direct = (fPrimeUscUsed * AsFt2) / Math.sqrt(Math.max(1e-6, P1Psia));
+    const reqAreaMm2Direct = Units.in2ToMm2(reqAreaIn2Direct);
+    // Equivalent mass rate consistent with API 520 critical gas flow (Z = 1, Kb = Kc = 1):
+    // When fPrimeMinApplied === false, C_USC * Kd cancels identically to 0.1406 * sqrt(M*P1) * A' * dT^1.25 / T1^1.1506.
+    const wLbHr = (C_USC * Kd * P1Psia * reqAreaIn2Direct) / Math.sqrt(T1R / MW);
     const reliefRateKgHr = Units.lbHrToKgHr(wLbHr);
+
+    let wallTempWarning = '';
+    if (dT <= 0) {
+      wallTempWarning = 'Relieving gas temperature T₁ ≥ wall temperature T_w — API 521 minimum F\' = 0.01 (USC) / 182 (SI) floor applied; verify vessel wall rupture risk.';
+    } else if (fPrimeMinApplied) {
+      wallTempWarning = `Calculated F' (${fPrimeUscCalc.toFixed(5)} USC) is below API 521 §4.4.13.2.7 minimum 0.01 (182 SI) — minimum floor F' = 0.01 applied.`;
+    }
 
     return {
       scenarioKey: 'fire_gas',
       scenarioName: 'External Fire — Unwetted Gas Vessel (API 521 §4.4.13.2.7)',
       allowedOverpressurePct: 21.0,
-      exposedAreaM2: Number(exposedAreaM2),
+      exposedAreaM2: AsM2,
       exposedAreaFt2: AsFt2,
       P1Bara,
       P1Psia,
@@ -519,7 +565,17 @@ const PSVEngine = (() => {
       T1R,
       T1C: T1R / 1.8 - 273.15,
       TwR,
-      wallTempWarning: dT <= 0 ? 'Gas temperature at relieving pressure ≥ wall temperature — equation not applicable.' : '',
+      kUsed: K,
+      kdUsed: Kd,
+      C_USC,
+      fPrimeUscCalc,
+      fPrimeUscUsed,
+      fPrimeSiCalc,
+      fPrimeSiUsed,
+      fPrimeMinApplied,
+      reqAreaIn2Direct,
+      reqAreaMm2Direct,
+      wallTempWarning,
       reliefRateKgHr,
       reliefRateLbHr: wLbHr
     };
@@ -682,11 +738,15 @@ const PSVEngine = (() => {
    */
   function calcTubeRupture(params) {
     const {
-      hpFluidPhase = 'liquid',  // 'liquid' or 'gas'
+      hpFluidPhase = 'liquid',  // 'liquid', 'gas', or 'flashing'
       tubeIdMm = 15.7,          // Exchanger tube ID (mm), e.g. 3/4" BWG 14
       hpPressureBarg = 65.0,    // High-pressure side design/operating pressure (barg)
       lpSetPressureBarg = 15.0, // Low-pressure side PSV set pressure (barg)
       atmPressureBara = 1.01325,
+      dischargeCoeffCd = 0.70,  // Editable orifice Cd (company standards typically 0.60–1.00)
+      omegaHp = 0.80,           // Leung omega parameter for flashing liquid HP side
+      lpSideLiquidFull = false, // Whether LP side is liquid-full (checks liquid displacement + dynamic surge)
+      rhoLpKgM3 = 850.0,        // LP-side liquid density (kg/m³) when lpSideLiquidFull is true
       rhoHpKgM3 = 780.0,
       mwHp = 22.0,
       kHp = 1.26,
@@ -701,7 +761,9 @@ const PSVEngine = (() => {
 
     const P_hpBara = Number(hpPressureBarg) + Number(atmPressureBara);
     const P_lpBara = Number(lpSetPressureBarg) * 1.10 + Number(atmPressureBara);
-    const Cd = 0.70; // API 521 sharp-edged tube rupture discharge coefficient
+    const Cd = (Number.isFinite(Number(dischargeCoeffCd)) && Number(dischargeCoeffCd) >= 0.50 && Number(dischargeCoeffCd) <= 1.00)
+      ? Number(dischargeCoeffCd)
+      : 0.70;
 
     let reliefRateKgHr = 0;
     let flowRegime = '';
@@ -709,7 +771,12 @@ const PSVEngine = (() => {
     let criticalPressureRatio = null;
     let isCritical = null;
     let F2 = null;
+    let G_flashingKgM2s = null;
+    let omegaUsed = null;
     let warning = '';
+    let dynamicWarning = '';
+    let displacedLpLiquidKgHr = null;
+    let displacedLpVolM3Hr = null;
 
     if (!(P_hpBara > P_lpBara)) {
       flowRegime = 'NO FLOW (P_hp ≤ P_lp)';
@@ -720,7 +787,32 @@ const PSVEngine = (() => {
       // Orifice equation: m_dot (kg/s) = Cd * A_break * sqrt(2 * rho * dP)
       const mDotKgS = Cd * totalBreakAreaM2 * Math.sqrt(2 * rho * dP_Pa);
       reliefRateKgHr = mDotKgS * 3600.0;
-      flowRegime = 'LIQUID ORIFICE FLOW';
+      flowRegime = 'SUBCOOLED LIQUID ORIFICE FLOW';
+    } else if (hpFluidPhase === 'flashing') {
+      // Flashing HP liquid across 2 * A_tube via API 520 Pt I Annex C Leung Omega HEM mass flux
+      const rho0 = Math.max(50, Number(rhoHpKgM3));
+      const omega = Math.max(0.05, Number(omegaHp) || 0.80);
+      omegaUsed = omega;
+      const eta_c = Math.max(
+        0.35,
+        Math.min(
+          0.95,
+          Math.pow(
+            1.0 + (1.0446 - 0.0093431 * Math.sqrt(omega)) * Math.pow(omega, -0.56261),
+            -0.70356 + 0.014685 * Math.log(omega)
+          )
+        )
+      );
+      criticalPressureRatio = eta_c;
+      pressureRatio = P_lpBara / P_hpBara;
+      isCritical = pressureRatio <= eta_c;
+      const eta = isCritical ? eta_c : pressureRatio;
+      const numTerm = Math.max(1e-9, -2.0 * (omega * Math.log(eta) + (omega - 1.0) * (1.0 - eta)));
+      const denTerm = omega * (1.0 / eta - 1.0) + 1.0;
+      const G_star = Math.sqrt(numTerm) / denTerm;
+      G_flashingKgM2s = G_star * Math.sqrt(P_hpBara * 1e5 * rho0);
+      reliefRateKgHr = Cd * totalBreakAreaM2 * G_flashingKgM2s * 3600.0;
+      flowRegime = isCritical ? `FLASHING LIQUID CHOKED (ω=${omega.toFixed(2)})` : `FLASHING LIQUID SUBCRITICAL (ω=${omega.toFixed(2)})`;
     } else {
       // Compressible gas flow across 2 * A_tube: check critical vs. subcritical pressure ratio
       const K = Math.max(1.001, Number(kHp));
@@ -741,12 +833,38 @@ const PSVEngine = (() => {
         flowRegime = 'CRITICAL (CHOKED) GAS';
       } else {
         // Subcritical isentropic compressible orifice flow (API 520 §5.6.3.2 F2 form):
-        // W (kg/h) = (Cd * A_mm2 * F2 / 17.91) * sqrt(MW * P_hp_kPaa * (P_hp_kPaa - P_lp_kPaa) / (Z * T_K))
         const r = pressureRatio;
         F2 = Math.sqrt((K / (K - 1.0)) * Math.pow(r, 2.0 / K) * ((1.0 - Math.pow(r, (K - 1.0) / K)) / (1.0 - r)));
         const dP_kPa = P_hpKpaa - P_lpKpaa;
         reliefRateKgHr = ((Cd * totalBreakAreaMm2 * F2) / 17.91) * Math.sqrt((MW * P_hpKpaa * dP_kPa) / (Z * T_K));
         flowRegime = 'SUBCRITICAL GAS';
+      }
+    }
+
+    // LP liquid-full displacement & API 521 §4.4.14 high-ΔP transient surge screening
+    if (lpSideLiquidFull && reliefRateKgHr > 0) {
+      const rhoLp = Math.max(200, Number(rhoLpKgM3) || 850);
+      if (hpFluidPhase === 'liquid') {
+        displacedLpVolM3Hr = reliefRateKgHr / Math.max(100, Number(rhoHpKgM3) || 780);
+      } else if (hpFluidPhase === 'flashing') {
+        // Homogeneous specific volume expanded to LP relieving pressure: v(P_lp) = v0 * [omega * (P_hp/P_lp - 1) + 1]
+        const v0 = 1.0 / Math.max(50, Number(rhoHpKgM3) || 780);
+        const vLp = v0 * ((omegaUsed || 0.8) * (P_hpBara / P_lpBara - 1.0) + 1.0);
+        displacedLpVolM3Hr = reliefRateKgHr * vLp;
+      } else {
+        // Gas entering liquid-full LP side: volumetric displacement at LP relieving pressure P_lp
+        const T_K = Units.cToK(Number(tempHpC));
+        const rhoGasLp = (P_lpBara * 1e5 * Math.max(2, Number(mwHp))) / (Math.max(0.1, Number(zHp)) * 8314.46 * T_K);
+        displacedLpVolM3Hr = reliefRateKgHr / Math.max(0.1, rhoGasLp);
+      }
+      displacedLpLiquidKgHr = displacedLpVolM3Hr * rhoLp;
+
+      const dP_bar = P_hpBara - P_lpBara;
+      const lpHydrotestBarg = Number(lpSetPressureBarg) * 1.5; // ASME VIII Div. 1 hydrotest basis
+      if (dP_bar >= 70.0 || Number(hpPressureBarg) > lpHydrotestBarg) {
+        dynamicWarning = `API 521 §4.4.14 Dynamic Surge Warning: LP side is liquid-full with high ΔP (${dP_bar.toFixed(1)} bar / ${Units.barToPsi(dP_bar).toFixed(0)} psi). Steady-state PSV sizing alone may not prevent transient pressure-wave overpressure — perform dynamic transient analysis or consider rupture disc / LP design upgrade (two-thirds rule).`;
+      } else {
+        dynamicWarning = `LP side is liquid-full: verify PSV against both HP fluid inflow (${reliefRateKgHr.toFixed(0)} kg/h) and displaced LP liquid volume (${displacedLpVolM3Hr.toFixed(1)} m³/h ≈ ${displacedLpLiquidKgHr.toFixed(0)} kg/h LP liquid).`;
       }
     }
 
@@ -761,12 +879,19 @@ const PSVEngine = (() => {
       P_hpBara,
       P_lpBara,
       Cd,
+      omegaUsed,
+      G_flashingKgM2s,
       pressureRatio,
       criticalPressureRatio,
       isCritical,
       F2,
       flowRegime,
+      lpSideLiquidFull: Boolean(lpSideLiquidFull),
+      rhoLpKgM3: Number(rhoLpKgM3) || 850,
+      displacedLpVolM3Hr,
+      displacedLpLiquidKgHr,
       warning,
+      dynamicWarning,
       reliefRateKgHr,
       reliefRateLbHr: Units.kgHrToLbHr(reliefRateKgHr)
     };
@@ -774,27 +899,32 @@ const PSVEngine = (() => {
 
   /**
    * 3G. Abnormal Heat Input / Reboiler or Fired Heater Surge (API 521 §4.4.5 & §4.4.6)
-   * Evaluates vapor generation when a reboiler steam/hot-oil control valve fails wide open,
-   * bypass opens inadvertently, or a fired heater experiences fuel-gas overfiring.
-   * W (kg/h) = 3600 * max(0, Q_normal * F_surge - Q_condenser_credit) / lambda
+   * Supports:
+   *   - 'clean_valve_limited': Clean-exchanger duty at relieving conditions or max wide-open heating valve duty (API 521 §4.4.5 basis)
+   *   - 'surge_factor': Quick screening multiplier Q_normal × F_surge
+   * W (kg/h) = 3600 * max(0, Q_max - Q_condenser_credit) / lambda
    */
   function calcAbnormalHeatInput(params = {}) {
     const {
       heatSourceType = 'reboiler_steam', // 'reboiler_steam' | 'hot_oil_coil' | 'fired_heater'
+      dutyBasis = 'surge_factor',        // 'clean_valve_limited' | 'surge_factor'
       heaterTag = 'E-2004 Reboiler (TV-2042)',
       heatingMediumBarg = 18.0,
       normalDutyKw = 1450.0,
       abnormalSurgeFactor = 1.65,
+      maxCleanValveDutyKw = null,
       creditedCondenserDutyKw = 0.0,
       latentHeatKjKg = 338.0
     } = params;
 
     const qNormKw = Math.max(0, Number(normalDutyKw));
     const fSurge = Math.max(1.0, Number(abnormalSurgeFactor));
+    const useCleanBasis = dutyBasis === 'clean_valve_limited' && Number.isFinite(Number(maxCleanValveDutyKw)) && Number(maxCleanValveDutyKw) >= 0;
+    const qCleanKw = useCleanBasis ? Number(maxCleanValveDutyKw) : qNormKw * fSurge;
     const qCondCreditKw = Math.max(0, Number(creditedCondenserDutyKw ?? params.condenserCreditKw ?? 0));
     const lambda = Math.max(20.0, Number(latentHeatKjKg));
 
-    const maxAbnormalDutyKw = qNormKw * fSurge;
+    const maxAbnormalDutyKw = useCleanBasis ? qCleanKw : qNormKw * fSurge;
     const netHeatInputKw = Math.max(0, maxAbnormalDutyKw - qCondCreditKw);
     const reliefRateKgHr = (netHeatInputKw * 3600.0) / lambda;
 
@@ -803,10 +933,12 @@ const PSVEngine = (() => {
       scenarioName: 'Abnormal Heat Input — Reboiler / Heater Fail-Open (API 521 §4.4.5)',
       allowedOverpressurePct: 10.0,
       heatSourceType,
+      dutyBasis: useCleanBasis ? 'clean_valve_limited' : 'surge_factor',
       heaterTag,
       heatingMediumBarg: Number(heatingMediumBarg),
       normalDutyKw: qNormKw,
       abnormalSurgeFactor: fSurge,
+      maxCleanValveDutyKw: qCleanKw,
       maxAbnormalDutyKw,
       creditedCondenserDutyKw: qCondCreditKw,
       condenserCreditKw: qCondCreditKw,
@@ -1066,7 +1198,8 @@ const PSVEngine = (() => {
       operatingPressureBarg,       // Optional normal operating pressure (barg) for simmer/overpressure check
       setPressureBarg = 18.0,      // PSV Set Pressure (barg)
       overpressurePct = 10.0,      // Allowed overpressure % (3%, 10%, 16%, 21%, or custom)
-      superimposedBackBarg = 1.2,  // Constant superimposed backpressure (barg)
+      superimposedBackBarg = 1.2,  // Variable superimposed backpressure (barg)
+      superimposedBackConstBarg = 0.0, // Constant superimposed backpressure (barg; compensated in CDTP for conventional PSVs)
       builtUpBackBarg = 0.6,       // Built-up backpressure (barg)
       atmPressureBara = 1.01325,   // Barometric pressure (bara)
       relievingTempC = 65.0,       // Relieving temperature T1 (°C)
@@ -1126,7 +1259,13 @@ const PSVEngine = (() => {
       addErr('inpAtmPressure', 'INVALID_ATM_PRESSURE', 'Atmospheric pressure (P_atm) must be > 0.');
     }
     if (!checkNum(superimposedBackBarg) || Number(superimposedBackBarg) < 0) {
-      addErr('inpSuperBack', 'INVALID_BACKPRESSURE', 'Superimposed backpressure (P_bs) must be ≥ 0.');
+      addErr('inpSuperBack', 'INVALID_BACKPRESSURE', 'Variable superimposed backpressure (P_bs,var) must be ≥ 0.');
+    }
+    if (!checkNum(superimposedBackConstBarg) || Number(superimposedBackConstBarg) < 0) {
+      addErr('inpSuperBackConst', 'INVALID_BACKPRESSURE', 'Constant superimposed backpressure (P_bs,const) must be ≥ 0.');
+    }
+    if (valveType === 'conventional' && checkNum(superimposedBackConstBarg) && checkNum(setPressureBarg) && Number(setPressureBarg) > 0 && Number(superimposedBackConstBarg) >= Number(setPressureBarg)) {
+      addErr('inpSuperBackConst', 'INVALID_CDTP', 'Constant superimposed backpressure (P_bs,const) equals or exceeds P_set — conventional PSV CDTP would be ≤ 0.');
     }
     if (!checkNum(builtUpBackBarg) || Number(builtUpBackBarg) < 0) {
       addErr('inpBuiltUpBack', 'INVALID_BACKPRESSURE', 'Built-up backpressure (P_bu) must be ≥ 0.');
@@ -1177,6 +1316,7 @@ const PSVEngine = (() => {
     const rawOpPct = checkNum(overpressurePct) ? Number(overpressurePct) : 0;
     const rawAtm = checkNum(atmPressureBara) ? Number(atmPressureBara) : 1.01325;
     const rawBs = checkNum(superimposedBackBarg) ? Number(superimposedBackBarg) : 0;
+    const rawBsConst = checkNum(superimposedBackConstBarg) ? Number(superimposedBackConstBarg) : 0;
     const rawBu = checkNum(builtUpBackBarg) ? Number(builtUpBackBarg) : 0;
     const rawT1C = checkNum(relievingTempC) ? Number(relievingTempC) : NaN;
     const rawW = checkNum(flowRateKgHr) ? Number(flowRateKgHr) : NaN;
@@ -1186,8 +1326,10 @@ const PSVEngine = (() => {
     if (validationErrors.length > 0) {
       const p1BargSafe = rawSet > 0 ? rawSet * (1 + Math.max(0, rawOpPct) / 100) : 0;
       const p1BaraSafe = Math.max(0, p1BargSafe + Math.max(0, rawAtm));
-      const pBackSafe = Math.max(0, rawBs + rawBu);
+      const pBackSafe = Math.max(0, rawBs + rawBsConst + rawBu);
+      const pVarBuiltSafe = Math.max(0, rawBs + rawBu);
       const p2BaraSafe = Math.max(0, pBackSafe + Math.max(0, rawAtm));
+      const cdtpSafe = valveType === 'conventional' ? Math.max(0, rawSet - rawBsConst) : rawSet;
       const reasonText = validationErrors.map(e => e.message).join(' ');
       return {
         isValid: false,
@@ -1202,16 +1344,22 @@ const PSVEngine = (() => {
         W_lbHr: Number.isFinite(rawW) ? Units.kgHrToLbHr(rawW) : 0,
         P_setBarg: rawSet,
         P_setPsig: Units.barToPsi(rawSet),
+        cdtpBarg: cdtpSafe,
+        cdtpPsig: Units.barToPsi(cdtpSafe),
         overpressurePct: rawOpPct,
         P1_barg: p1BargSafe,
         P1_bara: p1BaraSafe,
         P1_kPaa: p1BaraSafe * 100,
         P1_psia: Units.barToPsi(p1BaraSafe),
+        P_backConstBarg: rawBsConst,
+        P_backVarBarg: rawBs,
+        P_backVarPlusBuiltBarg: pVarBuiltSafe,
         P_backBarg: pBackSafe,
         P2_bara: p2BaraSafe,
         P2_kPaa: p2BaraSafe * 100,
         P2_psia: Units.barToPsi(p2BaraSafe),
         backpressurePctOfSet: rawSet > 0 ? (pBackSafe / rawSet) * 100 : 0,
+        varPlusBuiltBackPctOfSet: rawSet > 0 ? (pVarBuiltSafe / rawSet) * 100 : 0,
         absBackpressureRatio: p1BaraSafe > 0 ? p2BaraSafe / p1BaraSafe : 0,
         T1_C: rawT1C,
         T1_K: Number.isFinite(rawT1C) ? Units.cToK(rawT1C) : NaN,
@@ -1269,14 +1417,20 @@ const PSVEngine = (() => {
     const P1_kPaa = P1_bara * 100.0;
     const P1_psia = Units.barToPsi(P1_bara);
 
-    // Total Backpressure P2
-    const P_backBarg = Number(superimposedBackBarg) + Number(builtUpBackBarg);
+    // Total Backpressure P2 (Constant Superimposed + Variable Superimposed + Built-Up)
+    const P_backConstBarg = Number(superimposedBackConstBarg);
+    const P_backVarBarg = Number(superimposedBackBarg);
+    const P_backVarPlusBuiltBarg = P_backVarBarg + Number(builtUpBackBarg);
+    const P_backBarg = P_backConstBarg + P_backVarPlusBuiltBarg;
     const P_backPsig = Units.barToPsi(P_backBarg);
     const P2_bara = P_backBarg + P_atmBara;
     const P2_kPaa = P2_bara * 100.0;
     const P2_psia = Units.barToPsi(P2_bara);
 
     const backpressurePctOfSet = (P_backBarg / P_setBarg) * 100.0;
+    const varPlusBuiltBackPctOfSet = (P_backVarPlusBuiltBarg / P_setBarg) * 100.0;
+    const cdtpBarg = valveType === 'conventional' ? Math.max(0, P_setBarg - P_backConstBarg) : P_setBarg;
+    const cdtpPsig = Units.barToPsi(cdtpBarg);
     const absBackpressureRatio = P2_bara / P1_bara;
 
     // Temperature
@@ -1332,10 +1486,12 @@ const PSVEngine = (() => {
       }
     }
 
-    // Check backpressure vs valve type suitability
-    if (valveType === 'conventional' && backpressurePctOfSet > Number(overpressurePct)) {
+    // Check backpressure vs valve type suitability (API 520 Part I §5.3.3.1):
+    // Conventional PSV allowable overpressure limit applies to Built-Up + Variable Superimposed ONLY;
+    // Constant Superimposed is compensated by reducing the bench spring setting (CDTP = P_set − P_bs,const).
+    if (valveType === 'conventional' && varPlusBuiltBackPctOfSet > Number(overpressurePct)) {
       warnings.push(
-        `Total backpressure (${backpressurePctOfSet.toFixed(1)}% of P_set) exceeds allowable limit (${Number(overpressurePct).toFixed(1)}%) for a Conventional PSV. Switch to Balanced Bellows or Pilot-Operated.`
+        `Built-up + variable superimposed backpressure (${varPlusBuiltBackPctOfSet.toFixed(1)}% of P_set; total ${backpressurePctOfSet.toFixed(1)}%) exceeds allowable limit (${Number(overpressurePct).toFixed(1)}%) for a Conventional PSV per API 520 §5.3.3.1. Switch to Balanced Bellows or Pilot-Operated.`
       );
     } else if (valveType === 'bellows' && backpressurePctOfSet > 50.0) {
       warnings.push(
@@ -1862,16 +2018,22 @@ const PSVEngine = (() => {
       W_lbHr,
       P_setBarg,
       P_setPsig,
+      cdtpBarg,
+      cdtpPsig,
       overpressurePct: Number(overpressurePct),
       P1_barg,
       P1_bara,
       P1_kPaa,
       P1_psia,
+      P_backConstBarg,
+      P_backVarBarg,
+      P_backVarPlusBuiltBarg,
       P_backBarg,
       P2_bara,
       P2_kPaa,
       P2_psia,
       backpressurePctOfSet,
+      varPlusBuiltBackPctOfSet,
       absBackpressureRatio,
       T1_C,
       T1_K,
@@ -2000,6 +2162,7 @@ const PSVEngine = (() => {
       outletLengthM = 18.0,
       outletFittingsK = 2.40,
       superimposedBackBarg = 1.2,
+      superimposedBackConstBarg = 0.0,
       valveType = 'conventional',
       mw = 20.5,
       k = 1.27,
@@ -2103,8 +2266,11 @@ const PSVEngine = (() => {
     const outletPipeObj = PIPE_SCHEDULES.find(p => p.nps === outletNps) || PIPE_SCHEDULES[4];
     const outletIdMm = getPipeIdMm(outletPipeObj, outletSchNorm);
 
-    // Outlet: for vapor, iterate density at the mean tailpipe pressure (P_super + ΔP/2), isothermal at T1.
-    const P_superBara = Math.max(0, Number(superimposedBackBarg)) + P_atmBara;
+    // Outlet: for vapor, iterate density at the mean tailpipe pressure (P_super_total + ΔP/2), isothermal at T1.
+    const safeSuperVar = (Number.isFinite(Number(superimposedBackBarg)) && Number(superimposedBackBarg) >= 0) ? Number(superimposedBackBarg) : 0;
+    const safeSuperConst = (Number.isFinite(Number(superimposedBackConstBarg)) && Number(superimposedBackConstBarg) >= 0) ? Number(superimposedBackConstBarg) : 0;
+    const safeSuperBack = safeSuperVar + safeSuperConst;
+    const P_superBara = safeSuperBack + P_atmBara;
     let rhoOutletKgM3 = isGas ? gasDensity(P_superBara) : Number(rhoLiqKgM3);
     const runOutlet = () => computeSinglePipeHydraulics({
       flowKgHr: W_evalKgHr,
@@ -2132,16 +2298,19 @@ const PSVEngine = (() => {
       }
     }
 
-    const safeSuperBack = (Number.isFinite(Number(superimposedBackBarg)) && Number(superimposedBackBarg) >= 0) ? Number(superimposedBackBarg) : 0;
     const builtUpBackBarg = outletHyd.dP_totalBar;
     const totalBackBarg = safeSuperBack + builtUpBackBarg;
     const totalBackPctOfSet = (totalBackBarg / safePsetBarg) * 100.0;
+    const varPlusBuiltBackBarg = safeSuperVar + builtUpBackBarg;
+    const varPlusBuiltBackPctOfSet = (varPlusBuiltBackBarg / safePsetBarg) * 100.0;
 
     const maxAllowedBackPct = valveType === 'conventional'
       ? Math.max(1, Number(sizingResult.overpressurePct) || 10)
       : (valveType === 'bellows' ? 50.0 : 70.0);
 
-    const outletPassesBackpressure = !sizingInvalid && totalBackPctOfSet <= maxAllowedBackPct;
+    // API 520 §5.3.3.1: Conventional PSV limit applies to built-up + variable superimposed only (constant superimposed is in CDTP)
+    const governingBackPctForLimit = valveType === 'conventional' ? varPlusBuiltBackPctOfSet : totalBackPctOfSet;
+    const outletPassesBackpressure = !sizingInvalid && governingBackPctForLimit <= maxAllowedBackPct;
 
     // Exit Mach at the downstream (header) end, where pressure — and density — is lowest.
     const W_kgS = W_evalKgHr / 3600.0;
@@ -2207,8 +2376,12 @@ const PSVEngine = (() => {
         schedule: outletSchNorm,
         lengthM: Number(outletLengthM),
         ...outletHyd,
-        superimposedBackBarg: Number(superimposedBackBarg),
+        superimposedBackBarg: safeSuperBack,
+        superimposedBackVarBarg: safeSuperVar,
+        superimposedBackConstBarg: safeSuperConst,
         builtUpBackBarg,
+        varPlusBuiltBackBarg,
+        varPlusBuiltBackPctOfSet,
         totalBackBarg,
         totalBackPctOfSet,
         maxAllowedBackPct,
@@ -4224,7 +4397,8 @@ const PSVEngine = (() => {
       setPressureBarg: mawp,
       operatingPressureBarg: opPress,
       atmPressureBara: atmBara,
-      mw
+      mw,
+      k
     });
     const resBlocked = calcBlockedOutlet(scenarioPatch.blockedOutlet);
     const resCv = calcControlValveFailure({
@@ -4604,6 +4778,30 @@ const PSVEngine = (() => {
           nllM: 5.40075, elevAboveGradeM: 0, drainageAdequate: true, envFactorF: 1.0, latentHeatKjKg: 350
         });
         return { computedVal: r.heatDutyKw, computedText: `A_ws=${r.wettedAreaM2.toFixed(1)} m², Q=${r.heatDutyKw.toFixed(1)} kW` };
+      }
+    },
+    {
+      id: 'api521-fire-gas-unwetted',
+      name: 'External Pool Fire — Unwetted Gas Vessel (F′ / 0.1406)',
+      standard: 'API 521 §4.4.13.2.7',
+      inputsSummary: 'A′=450 ft², P_set=250 psig, P_op=200 psig, T_n=120 °F, T_w=1,100 °F, Air (k=1.4)',
+      expectedText: 'F′=0.01813, W=9,277 lb/h (0.458 in²)',
+      metric: 'lb/h',
+      expectedVal: 9276.6,
+      tolPct: 0.2,
+      run: () => {
+        const r = calcFireGasVessel({
+          exposedAreaM2: 450.0 / 10.7639104,
+          setPressureBarg: Units.psiToBar(250),
+          operatingPressureBarg: Units.psiToBar(200),
+          atmPressureBara: Units.psiToBar(14.7),
+          normalGasTempC: Units.fToC(120),
+          maxWallTempC: Units.fToC(1100),
+          mw: 28.97,
+          k: 1.40,
+          kd: 0.975
+        });
+        return { computedVal: r.reliefRateLbHr, computedText: `F′=${r.fPrimeUscUsed.toFixed(5)}, W=${Math.round(r.reliefRateLbHr).toLocaleString()} lb/h (${r.reqAreaIn2Direct.toFixed(3)} in²)` };
       }
     },
     {

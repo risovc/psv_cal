@@ -101,7 +101,7 @@ const PSVEngineExt = (() => {
     { id: 'exterior_fire_wetted', title: 'Exterior fire — liquid-wetted vessel', group: 'external', api521Ref: 'API 521 §4.4.13',
       typicalBasis: 'Q = C·F·A_ws^0.82 on the wetted area within 7.62 m of grade; W = Q/λ at relieving pressure.', linkedScenarioKey: 'fire_liquid', defaultStatus: 'review' },
     { id: 'exterior_fire_unwetted', title: 'Exterior fire — gas-filled / unwetted vessel', group: 'external', api521Ref: 'API 521 §4.4.13',
-      typicalBasis: 'Gas expansion with wall temperature limit: W = 0.2772·√(M·P1)·A′·(Tw − T1)^1.25/T1^1.1506 (USC form).', linkedScenarioKey: 'fire_gas', defaultStatus: 'review' },
+      typicalBasis: 'Gas expansion with wall temperature limit: W = 0.1406·√(M·P1)·A′·(Tw − T1)^1.25/T1^1.1506 (USC) / 0.2772 (SI), with F′ ≥ 0.01 USC (182 SI).', linkedScenarioKey: 'fire_gas', defaultStatus: 'review' },
     { id: 'exterior_fire_supercritical', title: 'Exterior fire — supercritical / dense-phase fluid', group: 'external', api521Ref: 'API 521 §4.4.13',
       typicalBasis: 'Dynamic or pseudo-latent-heat method: unwetted heat flux applied to a fluid above its critical pressure.', linkedScenarioKey: 'fire_supercritical', defaultStatus: 'review' },
     { id: 'power_failure_fractionator', title: 'Power failure — fractionator (reflux and overhead pumps, fans)', group: 'utility', api521Ref: 'API 521 Table 1',
@@ -527,12 +527,17 @@ const PSVEngineExt = (() => {
   function calcColumnUnbalancedHeat(params = {}) {
     const warnings = [];
     const trace = [];
-    const upset = ['loss_reflux', 'loss_cooling', 'power_failure', 'reboiler_control_fail', 'feed_preheat_fail_high'].includes(params.upset) ? params.upset : 'loss_cooling';
+    const validUpsets = ['loss_reflux', 'loss_cooling', 'single_fan_failure', 'power_failure', 'reboiler_control_fail', 'feed_preheat_fail_high'];
+    const upset = validUpsets.includes(params.upset) ? params.upset : 'loss_cooling';
     const Qreb = Math.max(0, fin(params.reboilerDutyKw, 0));
     const Qcond = Math.max(0, fin(params.condenserDutyKw, 0));
     const Qpa = Math.max(0, fin(params.pumparoundDutyKw, 0));
     const Qfp = Math.max(0, fin(params.feedPreheatDutyKw, 0));
     const Qpc = Math.max(0, fin(params.productCoolerDutyKw, 0));
+    const netStreamH = fin(params.netStreamEnthalpyKw, 0); // Σ(m_in·h_in) − Σ(m_out·h_out) in kW
+    const stripSteam = Math.max(0, fin(params.strippingSteamKgHr, 0));
+    const condResidualPct = Math.max(0, Math.min(50, fin(params.condenserResidualPct, 0)));
+    const numFans = Math.max(2, Math.round(fin(params.numCondenserFans, 4)));
     const reflux = Math.max(0, fin(params.refluxRateKgHr, 0));
     const netOvhd = Math.max(0, fin(params.netOverheadKgHr, 0));
     const lambda = fin(params.topLatentHeatKjKg, NaN);
@@ -566,21 +571,34 @@ const PSVEngineExt = (() => {
     let QpcRel = Qpc;
     let vapourBasisApplies = false;
     let description = '';
+    const resFrac = condResidualPct / 100.0;
     switch (upset) {
       case 'loss_cooling':
-        QcondRel = 0;
+        QcondRel = Qcond * resFrac;
         if (pumparoundOnCW) QpaRel = 0;
-        description = 'Loss of condenser cooling: condenser duty → 0; reboiler and feed preheat continue.';
+        description = condResidualPct > 0
+          ? `Loss of condenser cooling with ${f(condResidualPct, 0)} % natural-convection residual duty (API 521 §4.4.3.2.4; open louvres, non-flooded air cooler); reboiler and feed preheat continue.`
+          : 'Loss of condenser cooling: condenser duty → 0 % (conservative for CW failure, closed louvres, or flooded condenser); reboiler and feed preheat continue.';
         break;
+      case 'single_fan_failure': {
+        const retainedFansFrac = (numFans - 1) / numFans;
+        const failedBayNatConvFrac = (1 / numFans) * resFrac;
+        const effectiveCondFrac = Math.min(1.0, retainedFansFrac + failedBayNatConvFrac);
+        QcondRel = Qcond * effectiveCondFrac;
+        description = `Single air-cooler fan failure (1 of ${numFans} fans tripped): ${f(effectiveCondFrac * 100, 1)} % condenser duty retained (${numFans - 1}/${numFans} running${condResidualPct > 0 ? ` + ${f(condResidualPct, 0)} % natural convection on failed bay` : ''}).`;
+        break;
+      }
       case 'loss_reflux':
         QcondRel = 0; // once the accumulator floods, no net condensing credit remains
         vapourBasisApplies = true;
         description = 'Reflux failure: reflux not returned; accumulator floods the condenser, so net condensing is lost. Classic basis = total overhead vapour (reflux + net overhead).';
         break;
       case 'power_failure':
-        QcondRel = 0; QpaRel = 0; QpcRel = 0;
+        QcondRel = Qcond * resFrac; QpaRel = 0; QpcRel = 0;
         vapourBasisApplies = true;
-        description = 'Power failure: condenser (fans / CW pumps), pumparound and reflux pumps lost; steam/hot-oil reboiler continues.';
+        description = condResidualPct > 0
+          ? `Power failure with ${f(condResidualPct, 0)} % air-cooler natural convection credit (only valid if condenser does not flood and louvres stay open); pumparound and reflux pumps lost.`
+          : 'Power failure: condenser (fans / CW pumps), pumparound and reflux pumps lost; steam/hot-oil reboiler continues.';
         break;
       case 'reboiler_control_fail':
         QrebRel = Qreb * surge * pinchRatio;
@@ -593,34 +611,53 @@ const PSVEngineExt = (() => {
       default:
         break;
     }
-    const sumIn = QrebRel + QfpRel;
-    const sumOut = QcondRel + QpaRel + QpcRel;
+    const streamInKw = Math.max(0, netStreamH);
+    const streamOutKw = Math.max(0, -netStreamH);
+    const sumIn = QrebRel + QfpRel + streamInKw;
+    const sumOut = QcondRel + QpaRel + QpcRel + streamOutKw;
     const Qunbalanced = Math.max(0, sumIn - sumOut);
-    const Wheat = Number.isFinite(lambda) && lambda > 0 ? (3600 * Qunbalanced) / lambda : 0;
-    const Wvapour = vapourBasisApplies ? reflux + netOvhd : 0;
+    const WheatFromDuty = Number.isFinite(lambda) && lambda > 0 ? (3600 * Qunbalanced) / lambda : 0;
+    const Wheat = WheatFromDuty + stripSteam;
+    const Wvapour = vapourBasisApplies ? reflux + netOvhd + stripSteam : 0;
 
-    trace.push(step('Upset definition', upset, description, `Σ Q_in = ${f(QrebRel, 1)} (reboiler) + ${f(QfpRel, 1)} (feed preheat) kW ;  Σ Q_out = ${f(QcondRel, 1)} (condenser) + ${f(QpaRel, 1)} (pumparound) + ${f(QpcRel, 1)} (product cooler) kW`));
-    trace.push(step('Unbalanced heat', 'Q_unbalanced = Σ Q_in,relief − Σ Q_out,relief', `Q = ${f(sumIn, 1)} − ${f(sumOut, 1)}`, `Q_unbalanced = ${f(Qunbalanced, 1)} kW`));
-    trace.push(step('Heat-balance relief rate', 'W_heat = 3600·Q_unbalanced/λ_top', `W_heat = 3600·${f(Qunbalanced, 1)}/${f(lambda, 1)}`, `W_heat = ${f(Wheat, 1)} kg/h`));
+    trace.push(step('Upset definition', upset, description,
+      `Σ Q_in = ${f(QrebRel, 1)} (reb) + ${f(QfpRel, 1)} (feed preheat)${streamInKw > 0 ? ` + ${f(streamInKw, 1)} (stream ΔH)` : ''} kW ;  Σ Q_out = ${f(QcondRel, 1)} (cond) + ${f(QpaRel, 1)} (PA) + ${f(QpcRel, 1)} (prod)${streamOutKw > 0 ? ` + ${f(streamOutKw, 1)} (stream ΔH)` : ''} kW`));
+    trace.push(step('Unbalanced heat (duties + net stream enthalpy)', 'Q_unbalanced = Σ Q_in,relief − Σ Q_out,relief + (Σ m_in·h_in − Σ m_out·h_out)',
+      `Q = ${f(sumIn, 1)} − ${f(sumOut, 1)}`, `Q_unbalanced = ${f(Qunbalanced, 1)} kW`));
+    trace.push(step('Heat-balance relief rate (incl. live stripping steam)',
+      stripSteam > 0 ? 'W_heat = 3600·Q_unbalanced/λ_top + W_stripping_steam' : 'W_heat = 3600·Q_unbalanced/λ_top',
+      stripSteam > 0 ? `W_heat = 3600·${f(Qunbalanced, 1)}/${f(lambda, 1)} + ${f(stripSteam, 1)}` : `W_heat = 3600·${f(Qunbalanced, 1)}/${f(lambda, 1)}`,
+      `W_heat = ${f(Wheat, 1)} kg/h`));
     if (vapourBasisApplies) {
-      trace.push(step('Total overhead vapour basis (API 521 reflux failure)', 'W_vapour = W_reflux + W_net overhead', `W_vapour = ${f(reflux, 1)} + ${f(netOvhd, 1)}`, `W_vapour = ${f(Wvapour, 1)} kg/h`));
+      trace.push(step('Total overhead vapour basis (API 521 reflux failure)',
+        stripSteam > 0 ? 'W_vapour = W_reflux + W_net overhead + W_stripping_steam' : 'W_vapour = W_reflux + W_net overhead',
+        `W_vapour = ${f(reflux, 1)} + ${f(netOvhd, 1)}${stripSteam > 0 ? ` + ${f(stripSteam, 1)}` : ''}`, `W_vapour = ${f(Wvapour, 1)} kg/h`));
       if (Wvapour <= 0) warnings.push('Reflux and net overhead rates not supplied — vapour basis is zero; only the heat-balance basis is available.');
     }
-    const bases = [{ key: 'heat_balance', label: 'Unbalanced heat ÷ latent heat', reliefRateKgHr: Wheat }];
-    if (vapourBasisApplies) bases.push({ key: 'overhead_vapour', label: 'Total overhead vapour (reflux + net overhead)', reliefRateKgHr: Wvapour });
+    const bases = [{ key: 'heat_balance', label: 'Unbalanced heat ÷ latent heat' + (stripSteam > 0 ? ' + stripping steam' : ''), reliefRateKgHr: Wheat }];
+    if (vapourBasisApplies) bases.push({ key: 'overhead_vapour', label: 'Total overhead vapour (reflux + net overhead' + (stripSteam > 0 ? ' + stripping steam' : '') + ')', reliefRateKgHr: Wvapour });
     const governing = bases.reduce((a, b) => (b.reliefRateKgHr > a.reliefRateKgHr ? b : a), bases[0]);
     const reliefRateKgHr = governing.reliefRateKgHr;
     trace.push(step('Governing relief rate', 'W_relief = max(applicable bases)', bases.map((b) => `${b.label}: ${f(b.reliefRateKgHr, 1)} kg/h`).join(' ; '), `W_relief = ${f(reliefRateKgHr, 1)} kg/h (${governing.label})`));
     if (upset === 'loss_cooling' && Qpa > 0 && !pumparoundOnCW) warnings.push('Pumparound heat removal retained — set pumparoundOnCoolingWater = true if the pumparound cooler shares the failed cooling medium.');
+    if (condResidualPct > 30) warnings.push(`Residual natural-convection condenser credit (${f(condResidualPct, 0)} %) exceeds typical API 521 §4.4.3.2.4 air-cooler guidance (20–30 %); verify louvres remain open and condenser cannot flood.`);
+    if (netStreamH === 0) warnings.push('Feed/product stream enthalpy imbalance (ΔH_streams) is set to 0 — include net (Σ m_in·h_in − Σ m_out·h_out) from your process simulator if feed/bottoms streams carry significant net enthalpy.');
     warnings.push('Latent heat and composition of the overhead shift at relieving pressure; use λ at relieving conditions (heavier overhead typically lowers W).');
 
     return {
       scenarioKey: 'column_unbalanced',
-      scenarioName: 'Distillation Column — Unbalanced Heat (Reflux / Cooling / Power Failure)',
+      scenarioName: 'Distillation Column — Unbalanced Heat (Reflux / Cooling / Fan / Power Failure)',
       allowedOverpressurePct: 10.0,
       sizingPhase: 'gas',
       upset, description,
-      dutiesKw: { reboilerNormal: Qreb, reboilerRelief: QrebRel, feedPreheatRelief: QfpRel, condenserRelief: QcondRel, pumparoundRelief: QpaRel, productCoolerRelief: QpcRel, sumIn, sumOut },
+      dutiesKw: {
+        reboilerNormal: Qreb, reboilerRelief: QrebRel, feedPreheatRelief: QfpRel,
+        condenserRelief: QcondRel, pumparoundRelief: QpaRel, productCoolerRelief: QpcRel,
+        netStreamEnthalpyKw: netStreamH, sumIn, sumOut
+      },
+      condenserResidualPct: condResidualPct,
+      numCondenserFans: numFans,
+      strippingSteamKgHr: stripSteam,
       pinchRatio, reboilerSurgeFactor: surge, QunbalancedKw: Qunbalanced, topLatentHeatKjKg: lambda,
       W_heatKgHr: Wheat, W_vapourKgHr: Wvapour, vapourBasisApplies, bases, governingBasis: governing.key,
       reliefRateKgHr, reliefRateLbHr: kgHrToLbHr(reliefRateKgHr),

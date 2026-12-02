@@ -10,8 +10,6 @@
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
   <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
-  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-7901425823645566"
-     crossorigin="anonymous"></script>
 
   <!-- Canonical & Language Declarations -->
   <link rel="canonical" href="https://psv.chakrabortty.in/" />
@@ -44,7 +42,7 @@
     }
   }
   </script>
-  <link rel="stylesheet" href="styles.css?v=2.4.1" />
+  <link rel="stylesheet" href="styles.css?v=2.5.0" />
 
   <!-- Schema.org Structured Data: Engineering WebApplication + FAQPage -->
   <script type="application/ld+json">
@@ -173,7 +171,7 @@
           <h1>
             PSV Calculator <span class="brand-name-sub">· PSVCalc Pro</span>
             <span class="std-badge">API 521 · 520 · 526 · 610 · 14E</span>
-            <a href="#validation-section" id="btnJumpValidation" class="version-pill" title="View v2.4.1 live benchmark validation record &amp; changelog">v2.4.1 · Validated</a>
+            <a href="#validation-section" id="btnJumpValidation" class="version-pill" title="View v2.5.0 live benchmark validation record &amp; changelog">v2.5.0 · Validated</a>
           </h1>
           <div class="brand-subtitle">Free online PSV &amp; relief valve sizing calculator (API 520 / 521 / 526) with pump NPSH, vessel sizing &amp; IPDS datasheets</div>
         </div>
@@ -1327,11 +1325,20 @@
                 </div>
 
                 <div class="field-group">
-                  <label class="field-label" for="inpSuperBack"><span>Superimposed Backpressure</span><span class="field-sym">P_bs</span></label>
+                  <label class="field-label" for="inpSuperBack"><span>Superimposed Backpressure (Variable)</span><span class="field-sym">P_bs,var</span></label>
                   <div class="input-with-unit">
                     <input type="number" id="inpSuperBack" step="0.1" min="0" value="1.4" />
                     <span class="unit-addon" data-unit-type="pressGauge">barg</span>
                   </div>
+                </div>
+
+                <div class="field-group">
+                  <label class="field-label" for="inpSuperBackConst"><span>Superimposed Backpressure (Constant)</span><span class="field-sym">P_bs,const</span></label>
+                  <div class="input-with-unit">
+                    <input type="number" id="inpSuperBackConst" step="0.1" min="0" value="0" />
+                    <span class="unit-addon" data-unit-type="pressGauge">barg</span>
+                  </div>
+                  <div id="cdtpInlineHint" style="font-size:0.7rem;color:var(--text-muted);margin-top:0.2rem;display:none;"></div>
                 </div>
 
                 <div class="field-group">
@@ -2418,7 +2425,7 @@
           </div>
           <div class="seo-quick-links">
             <span style="color:var(--text-muted);font-weight:700;text-transform:uppercase;letter-spacing:0.04em;">Reference Guides:</span>
-            <a href="#validation-section">Live Benchmark Validation &amp; Changelog (v2.4.1)</a>
+            <a href="#validation-section">Live Benchmark Validation &amp; Changelog (v2.5.0)</a>
             <a href="#engineering-reference">API Standards &amp; Equations Guide</a>
             <a href="#faq-section">Process Engineering FAQ</a>
           </div>
@@ -2430,7 +2437,7 @@
         <div class="panel-header" style="flex-wrap:wrap;gap:0.6rem;">
           <div>
             <h2 class="panel-title" style="margin:0;font-size:0.95rem;">Validation Record &amp; Published Benchmark Verification</h2>
-            <div style="font-size:0.75rem;color:var(--text-muted);">Live in-browser verification of PSVCalc Pro <span class="mono" id="validationVersionLabel">v2.4.1</span> against published API 520 / API 521 / ASME Sec. I / IEC 60534 reference cases</div>
+            <div style="font-size:0.75rem;color:var(--text-muted);">Live in-browser verification of PSVCalc Pro <span class="mono" id="validationVersionLabel">v2.5.0</span> against published API 520 / API 521 / ASME Sec. I / IEC 60534 reference cases</div>
           </div>
           <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
             <span class="status-badge status-pass" id="validationSummaryBadge">Running live verification…</span>
@@ -2616,7 +2623,7 @@
     <div class="app-footer-inner">
       <div>
         <div style="font-weight:800;color:var(--text-primary);font-size:0.86rem;margin-bottom:0.25rem;">
-          PSVCalc Pro <span class="mono" style="font-size:0.75rem;color:var(--accent-primary);">v2.4.1</span> — Process Pressure Relief, Flare Hydraulics &amp; Centrifugal Pump Workbench
+          PSVCalc Pro <span class="mono" style="font-size:0.75rem;color:var(--accent-primary);">v2.5.0</span> — Process Pressure Relief, Flare Hydraulics &amp; Centrifugal Pump Workbench
         </div>
         <div>
           Built for Chemical &amp; Process Engineers · Standards: API 521 (7th Ed.) · API 520 Part I (10th Ed.) · API 520 Part II (7th Ed.) · API 526 (7th Ed.) · API 610 · API RP 14E · IEC 60534 · ASME BPVC
@@ -2767,18 +2774,18 @@
   <!-- Print-only calculation report, built by app.js when "Generate Report" is used -->
   <div id="reportPrintRoot" aria-hidden="true"></div>
 
-  <script src="engine.js?v=2.4.1"></script>
-  <script src="engine-ext.js?v=2.4.1"></script>
-  <script src="tools/registry.js?v=2.4.1"></script>
-  <script src="tools/fluid-props.js?v=2.4.1"></script>
-  <script src="relief-thermo.js?v=2.4.1"></script>
-  <script src="tools/twophase.js?v=2.4.1"></script>
-  <script src="tools/flare-network.js?v=2.4.1"></script>
-  <script src="tools/api2000.js?v=2.4.1"></script>
-  <script src="tools/control-valve.js?v=2.4.1"></script>
-  <script src="tools/vessel-mech.js?v=2.4.1"></script>
-  <script src="plant-sim.js?v=2.4.1"></script>
-  <script src="app.js?v=2.4.1"></script>
+  <script src="engine.js?v=2.5.0"></script>
+  <script src="engine-ext.js?v=2.5.0"></script>
+  <script src="tools/registry.js?v=2.5.0"></script>
+  <script src="tools/fluid-props.js?v=2.5.0"></script>
+  <script src="relief-thermo.js?v=2.5.0"></script>
+  <script src="tools/twophase.js?v=2.5.0"></script>
+  <script src="tools/flare-network.js?v=2.5.0"></script>
+  <script src="tools/api2000.js?v=2.5.0"></script>
+  <script src="tools/control-valve.js?v=2.5.0"></script>
+  <script src="tools/vessel-mech.js?v=2.5.0"></script>
+  <script src="plant-sim.js?v=2.5.0"></script>
+  <script src="app.js?v=2.5.0"></script>
   <!-- Step 8 3D engine (Three.js, ~700 KB) loads on demand: when Step 8 opens by any route
        (tab, link, #tab-plant3d, project/share-link restore) or when the Step 8 card is hovered/focused.
        Keeps the first page load fast for Core Web Vitals; app.js mounts it via 'psv-plant3d-ready'. -->
@@ -2791,7 +2798,7 @@
         loaded = true;
         var s = document.createElement('script');
         s.type = 'module';
-        s.src = 'plant-3d.js?v=2.4.1';
+        s.src = 'plant-3d.js?v=2.5.0';
         document.body.appendChild(s);
       }
       if (!pane) return;
