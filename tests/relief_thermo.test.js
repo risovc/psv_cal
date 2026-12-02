@@ -185,6 +185,13 @@ check('isSupercritical: C1/C2 at 60 bara (P_pc = Σz·Pc ≈ 46.3 bar) → true;
   sfSC.ok && sfSC.isSupercritical && Math.abs(sfSC.pseudoCritical.ppcBar - (0.9 * 45.99 + 0.1 * 48.72)) < 1e-6 && !sfIdeal.isSupercritical && sfIdeal.warnings.some(w => /pseudo-critical/.test(w)),
   `P_pc = ${sfSC.pseudoCritical.ppcBar.toFixed(3)} bar, dense-phase governing A = ${sfSC.governing.areaMm2.toFixed(1)} mm² at ${sfSC.governing.T_C} °C, ρ0 = ${sfSC.steps[0].rho.toFixed(1)} kg/m³`);
 
+// v2.5.0 Point #8: vessel-area heat flux + API 521 F' screening cross-check
+const sfArea = RT.calcSupercriticalFire({ fluid: { comps: { C1: 0.9, C2: 0.1 }, kijMode: 'typical' }, P1_bara: 60, T0_C: 30, heatInputBasis: 'vessel_area', exposedAreaM2: 45, drainageAdequate: true, envFactorF: 1.0, dT_C: 25 });
+const qExpArea = 43.2 * 1.0 * Math.pow(45, 0.82);
+check('v2.5.0 #8: Supercritical fire vessel_area computes Q = 43.2·F·A^0.82 and emits API 521 F\' cross-check',
+  sfArea.ok && Math.abs(sfArea.fireHeatKw - qExpArea) < 0.1 && sfArea.fPrimeCrossCheck && sfArea.fPrimeCrossCheck.fPrimeUscUsed >= 0.01 && sfArea.fPrimeCrossCheck.areaMm2 > 0,
+  `Q = ${sfArea.fireHeatKw.toFixed(1)} kW, PR-EOS A = ${sfArea.governing.areaMm2.toFixed(1)} mm² vs API 521 F' A = ${sfArea.fPrimeCrossCheck.areaMm2.toFixed(1)} mm²`);
+
 // Phase change while stepping: liquid propane at 15 bara heated from 20 °C crosses T_sat(15 bar) ≈ 43 °C
 const sfPC = RT.calcSupercriticalFire({ fluid: { comps: { C3: 1 } }, P1_bara: 15, T0_C: 20, fireHeatKw: 500, dT_C: 5 });
 check('Phase change detected: liquid propane 15 bara heated from 20 °C stops stepping near T_sat with a latent-heat warning',

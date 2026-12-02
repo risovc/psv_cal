@@ -578,7 +578,7 @@ print(json.dumps({'bad':bad,'names':n,'sheets':[x in wb for x in ['Register','PS
     click('#btnUnitSI') + click('#navTabSizing') +
     `return noZeroC && step2UscOk && step1UscOk && pidUscOk && trace1aUscOk ? 'Two-phase + Step 1 P&ID/1A & Step 2 USC parity OK' : false;`);
 
-  await step('R7 Live Validation 10/10 PASS, v2.4.1 cache-busting tags on all local assets, Disclaimer & zero unofficial URLs',
+  await step('R7 Live Validation 11/11 PASS, v2.5.0 cache-busting tags on all local assets, Disclaimer & zero unofficial URLs',
     `const ver = window.PSVEngine.APP_VERSION;
      const valBadge = document.getElementById('validationSummaryBadge')?.textContent || '';
      const valRows = document.querySelectorAll('#validationBenchmarksTbody tr').length;
@@ -596,8 +596,56 @@ print(json.dumps({'bad':bad,'names':n,'sheets':[x in wb for x in ['Register','PS
      const ipdsTxt = document.getElementById('ipdsPrintableSheet').innerText;
      const ipdsStamp = ipdsTxt.includes('v' + ver) && /ENGINEERING DISCLAIMER/i.test(ipdsTxt);
      document.getElementById('navTabSizing').click(); await new Promise(r=>setTimeout(r,100));
-     return valRows === 10 && valBadge.includes('10/10 PASS') && verPill.includes(ver) && cacheBusted && !badUrl && hasNpsh && ipdsStamp
+     return valRows === 11 && valBadge.includes('11/11 PASS') && verPill.includes(ver) && cacheBusted && !badUrl && hasNpsh && ipdsStamp
        ? valBadge + ' | ' + localAssets.length + ' assets ?v=' + ver + ' | IPDS v' + ver + ' OK' : false;`);
+
+  await step('R9 v2.5.0 Constant vs Variable Superimposed Backpressure & CDTP on Conventional PSV',
+    click('#navTabSizing') + click('#btnValveConv') +
+    `const setV = async (id, v) => { const e = document.getElementById(id); e.value = v; e.dispatchEvent(new Event('input')); await new Promise(r=>setTimeout(r,100)); };
+     await setV('inpSuperBack', '1.0');
+     await setV('inpSuperBackConst', '3.0');
+     await setV('inpBuiltUpBack', '0.5');
+     const hint = document.getElementById('cdtpInlineHint')?.textContent || '';
+     const p2Sec = document.getElementById('resP2Secondary')?.textContent || '';
+     const warn = document.getElementById('sizingWarningsBanner')?.innerText || '';
+     const noConvWarn = !/Built-up \\+ variable superimposed backpressure/i.test(warn);
+     document.getElementById('navTabIpds').click(); await new Promise(r=>setTimeout(r,100));
+     const ipdsHasCdtp = document.getElementById('ipdsPrintableSheet').innerText.includes('CDTP');
+     document.getElementById('navTabSizing').click(); await new Promise(r=>setTimeout(r,100));
+     await setV('inpSuperBackConst', '0');` +
+    click('#btnValveBellows') +
+    `return hint.includes('19.50') && p2Sec.includes('CDTP') && noConvWarn && ipdsHasCdtp
+       ? 'CDTP hint + Var+BU check + IPDS OK (' + hint.slice(0, 42) + ')' : false;`);
+
+  await step('R10 v2.5.0 Step 1A near-critical λ<115 warning + 1-click 115 floor, and Step 1B corrected 0.1406/0.2772 + F\' trace',
+    click('#navTabScenarios') + click('[data-scenario="fire_liquid"]') +
+    `const lat = document.getElementById('scFireLatent'); lat.value = '80'; lat.dispatchEvent(new Event('input')); await new Promise(r=>setTimeout(r,120));
+     const hasBanner = !!document.getElementById('fireNearCriticalBanner');
+     document.getElementById('btnApplyApi115Latent')?.click(); await new Promise(r=>setTimeout(r,120));
+     const clearedBanner = !document.getElementById('fireNearCriticalBanner') && Number(document.getElementById('scFireLatent').value) === 115;` +
+    click('[data-scenario="fire_gas"]') +
+    `const fgTxt = document.getElementById('scenarioTraceContainer').innerText;
+     const fgOk = fgTxt.includes('0.1406') && fgTxt.includes('F′_used');
+     return hasBanner && clearedBanner && fgOk ? '1A near-critical warning + 115 floor + 1B F′/0.1406 OK' : false;`);
+
+  await step('R11 v2.5.0 Step 1F Flashing+Cd+LP-Full, Step 1G Clean-Exchanger Basis, and Step 1J Single-Fan/Residual/Stripping-Steam',
+    click('[data-scenario="tube_rupture"]') +
+    `const ph = document.getElementById('scTrPhase'); ph.value = 'flashing'; ph.dispatchEvent(new Event('change')); await new Promise(r=>setTimeout(r,100));
+     const cd = document.getElementById('scTrCd'); cd.value = '0.85'; cd.dispatchEvent(new Event('input')); await new Promise(r=>setTimeout(r,80));
+     const lp = document.getElementById('scTrLpFull'); lp.checked = true; lp.dispatchEvent(new Event('change')); await new Promise(r=>setTimeout(r,120));
+     const trTxt = document.getElementById('scenarioTraceContainer').innerText;
+     const trOk = trTxt.includes('Leung') && trTxt.includes('Cd = 0.85') && trTxt.includes('Displaced LP');` +
+    click('[data-scenario="abnormal_heat"]') +
+    `const ab = document.getElementById('scAbnBasis'); ab.value = 'clean_valve_limited'; ab.dispatchEvent(new Event('change')); await new Promise(r=>setTimeout(r,120));
+     const abOk = document.getElementById('scenarioTraceContainer').innerText.includes('Clean Exchanger');` +
+    click('[data-scenario="column_unbalanced"]') +
+    `const cu = document.getElementById('scCuUpset'); cu.value = 'single_fan_failure'; cu.dispatchEvent(new Event('change')); await new Promise(r=>setTimeout(r,100));
+     const res = document.getElementById('scCuResidualPct'); res.value = '25'; res.dispatchEvent(new Event('input')); await new Promise(r=>setTimeout(r,80));
+     const st = document.getElementById('scCuStripSteam'); st.value = '1000'; st.dispatchEvent(new Event('input')); await new Promise(r=>setTimeout(r,120));
+     const cuTxt = document.getElementById('scenarioTraceContainer').innerText;
+     const cuOk = cuTxt.includes('Single') && cuTxt.includes('1000');` +
+    click('#navTabSizing') +
+    `return trOk && abOk && cuOk ? '1F flashing/Cd/LP-full + 1G clean duty + 1J single-fan/strip-steam OK' : false;`);
 
   for (const [vw, vh] of [[1440, 900], [1280, 800], [390, 844], [375, 812]]) {
     await send('Emulation.setDeviceMetricsOverride', { width: vw, height: vh, deviceScaleFactor: 1, mobile: vw < 768 });

@@ -238,5 +238,20 @@ check('checklistSummary counts applicable / not_applicable / not_credible / revi
   check('Module exports all required names', ['API521_CAUSES', 'checklistSummary', 'calcControlValveFlowGas', 'calcControlValveFlowLiquid', 'estimateControlValveCv', 'calcGasBlowby', 'calcSwellEntrainment', 'calcColumnUnbalancedHeat', 'calcSubcooledOmegaSizing', 'calcOmegaSaturated', 'calcOmegaTwoPoint'].every((n) => typeof X[n] === 'function' || Array.isArray(X[n])));
 }
 
+// ---------------------------------------------------------------------------
+// 7. v2.5.0 Column enhancements: stream enthalpy, stripping steam, residual credit, single-fan failure
+// ---------------------------------------------------------------------------
+{
+  const baseCol = { upset: 'loss_cooling', reboilerDutyKw: 2000, condenserDutyKw: 2000, topLatentHeatKjKg: 300, refluxRateKgHr: 0, netOverheadKgHr: 0 };
+  const c0 = X.calcColumnUnbalancedHeat(baseCol);
+  const c25 = X.calcColumnUnbalancedHeat({ ...baseCol, condenserResidualPct: 25 });
+  check('Column loss_cooling 25% natural-convection residual reduces net duty by 25%', Math.abs(c25.QunbalancedKw - 1500) < 1e-6 && Math.abs(c25.reliefRateKgHr - c0.reliefRateKgHr * 0.75) < 1e-6);
+  const cFan = X.calcColumnUnbalancedHeat({ ...baseCol, upset: 'single_fan_failure', numCondenserFans: 4, condenserResidualPct: 0 });
+  check('Column single_fan_failure (4 fans, 0% credit) relieves 1/4 of condenser duty (500 kW)', Math.abs(cFan.QunbalancedKw - 500) < 1e-6);
+  const cEnth = X.calcColumnUnbalancedHeat({ ...baseCol, netStreamEnthalpyKw: 300, strippingSteamKgHr: 1200 });
+  check('Column netStreamEnthalpyKw (+300 kW) and strippingSteamKgHr (+1200 kg/h) add directly to relief load',
+    Math.abs(cEnth.QunbalancedKw - 2300) < 1e-6 && Math.abs(cEnth.reliefRateKgHr - ((2300 * 3600 / 300) + 1200)) < 1e-6);
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

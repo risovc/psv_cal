@@ -128,16 +128,26 @@ const kTerm = k => Math.sqrt(k * Math.pow(2 / (k + 1), (k + 1) / (k - 1)));
 }
 
 // ---------------------------------------------------------------------------
-// 9. Unwetted gas-filled vessel fire (API 521 Eq. 4.4.13.2.7 USC):
-//    W = 0.2772·sqrt(M·P1)·A'·(Tw−T1)^1.25 / T1^1.1506, T1 = Tn·P1/Pn
+// 9. Unwetted gas-filled vessel fire (API 521 §4.4.13.2.7):
+//    USC: W (lb/h) = 0.1406·sqrt(M·P1_psia)·A'_ft²·(Tw_R−T1_R)^1.25 / T1_R^1.1506
+//    SI:  W (kg/h) = 0.2772·sqrt(M·P1_kPaa)·A'_m²·(Tw_K−T1_K)^1.25 / T1_K^1.1506
+//    and mandatory F'_USC >= 0.01 (182 SI) floor
 // ---------------------------------------------------------------------------
 {
   const g = E.calcFireGasVessel({ exposedAreaM2: 42, setPressureBarg: 18.5, operatingPressureBarg: 15.6,
-    atmPressureBara: 1.01325, normalGasTempC: 52, maxWallTempC: 593, mw: 42.08 });
-  const P1 = U.barToPsi(18.5 * 1.21 + 1.01325), Pn = U.barToPsi(15.6 + 1.01325);
-  const T1 = U.cToR(52) * P1 / Pn, Tw = U.cToR(593), A = 42 * 10.7639;
-  const W = 0.2772 * Math.sqrt(42.08 * P1) * A * Math.pow(Tw - T1, 1.25) / Math.pow(T1, 1.1506);
-  check('Unwetted fire relief (lb/h) vs API 521 USC', g.reliefRateLbHr, W, 1.0);
+    atmPressureBara: 1.01325, normalGasTempC: 52, maxWallTempC: 593, mw: 42.08, k: 1.25 });
+  const P1_psia = U.barToPsi(18.5 * 1.21 + 1.01325), Pn_psia = U.barToPsi(15.6 + 1.01325);
+  const T1_R = U.cToR(52) * P1_psia / Pn_psia, Tw_R = U.cToR(593), A_ft2 = 42 * 10.7639104;
+  const W_usc = 0.1406 * Math.sqrt(42.08 * P1_psia) * A_ft2 * Math.pow(Tw_R - T1_R, 1.25) / Math.pow(T1_R, 1.1506);
+  check('Unwetted fire relief (lb/h) vs API 521 USC (0.1406)', g.reliefRateLbHr, W_usc, 0.5);
+  const P1_kPaa = (18.5 * 1.21 + 1.01325) * 100, Pn_kPaa = (15.6 + 1.01325) * 100;
+  const T1_K = (52 + 273.15) * P1_kPaa / Pn_kPaa, Tw_K = 593 + 273.15;
+  const W_si = 0.2772 * Math.sqrt(42.08 * P1_kPaa) * 42 * Math.pow(Tw_K - T1_K, 1.25) / Math.pow(T1_K, 1.1506);
+  check('Unwetted fire relief (kg/h) vs API 521 SI (0.2772)', g.reliefRateKgHr, W_si, 0.5);
+  const gFloor = E.calcFireGasVessel({ exposedAreaM2: 42, setPressureBarg: 18.5, operatingPressureBarg: 15.6,
+    atmPressureBara: 1.01325, normalGasTempC: 360, maxWallTempC: 593, mw: 28, k: 1.40 });
+  checkTrue(`Unwetted fire API 521 F' >= 0.01 floor enforced (F'_calc=${gFloor.fPrimeUscCalc.toFixed(5)} -> 0.01)`,
+    gFloor.fPrimeMinApplied && Math.abs(gFloor.fPrimeUscUsed - 0.01) < 1e-9);
 }
 
 // ---------------------------------------------------------------------------

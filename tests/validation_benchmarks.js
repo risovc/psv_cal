@@ -36,17 +36,17 @@ function check(name, fn) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Live 10-Case Published Benchmark Suite
+// 1. Live 11-Case Published Benchmark Suite
 // ---------------------------------------------------------------------------
-check('Suite metadata & version v2.4.1 exported', () => {
-  assert.strictEqual(E.APP_VERSION, '2.4.1');
+check('Suite metadata & version v2.5.0 exported', () => {
+  assert.strictEqual(E.APP_VERSION, '2.5.0');
   assert.ok(typeof E.ENGINEERING_DISCLAIMER === 'string' && E.ENGINEERING_DISCLAIMER.length > 60);
-  assert.ok(Array.isArray(E.VERSION_CHANGELOG) && E.VERSION_CHANGELOG.length >= 3);
+  assert.ok(Array.isArray(E.VERSION_CHANGELOG) && E.VERSION_CHANGELOG.length >= 4);
 });
 
 const bmResults = E.runValidationBenchmarks(cvTool);
-check('Benchmark suite returns 10 live (unskipped) reference cases', () => {
-  assert.strictEqual(bmResults.length, 10);
+check('Benchmark suite returns 11 live (unskipped) reference cases', () => {
+  assert.strictEqual(bmResults.length, 11);
   assert.strictEqual(bmResults.filter(r => r.skipped).length, 0, 'Expected zero skipped benchmarks');
 });
 
@@ -223,6 +223,65 @@ check('P&ID Scenario Identifier & Line Hydraulics stay fault-isolated on invalid
   assert.ok(h && h.inlet && h.outlet);
   const pid = E.evaluatePidScenarioIdentification(E.PID_SYSTEM_PRESETS[0], badTag);
   assert.ok(pid && Array.isArray(pid.scenarios) && pid.scenarios.length === 7);
+});
+
+// ---------------------------------------------------------------------------
+// 4. v2.5.0 API 520 / API 521 Engineering Accuracy Checks
+// ---------------------------------------------------------------------------
+check('v2.5.0 #1: Gas-filled fire uses USC 0.1406 (matching SI 0.2772) and enforces F\' >= 0.01 floor', () => {
+  const g = E.calcFireGasVessel({ exposedAreaM2: 450 / 10.7639104, setPressureBarg: 250 / 14.5037738, operatingPressureBarg: 200 / 14.5037738, atmPressureBara: 14.696 / 14.5037738, normalGasTempC: (120 - 32) * 5 / 9, maxWallTempC: (1100 - 32) * 5 / 9, mw: 28.97, k: 1.40 });
+  assert.ok(Math.abs(g.reliefRateLbHr - 9276.6) / 9276.6 < 0.005, `Expected ~9276.6 lb/h, got ${g.reliefRateLbHr}`);
+  assert.ok(Math.abs(g.reqAreaIn2Direct - 0.458) / 0.458 < 0.01, `Expected ~0.458 in², got ${g.reqAreaIn2Direct}`);
+  const gMin = E.calcFireGasVessel({ exposedAreaM2: 40, setPressureBarg: 20, operatingPressureBarg: 16, normalGasTempC: 390, maxWallTempC: 593, mw: 28, k: 1.4 });
+  assert.strictEqual(gMin.fPrimeMinApplied, true);
+  assert.strictEqual(gMin.fPrimeUscUsed, 0.01);
+});
+
+check('v2.5.0 #2: Conventional PSV checks built-up + variable superimposed only and computes CDTP = P_set - P_bs,const', () => {
+  // P_set=10, P_bs,const=2.0 (20%), P_bs,var=0.5, P_bu=0.4 -> Total=29%, Var+BU=9% <= 10% OP -> PASSES conventional, CDTP=8.0
+  const okConv = E.sizeOrificeApi520({ ...baseGas, setPressureBarg: 10, overpressurePct: 10, operatingPressureBarg: 8, valveType: 'conventional', superimposedBackConstBarg: 2.0, superimposedBackBarg: 0.5, builtUpBackBarg: 0.4 });
+  assert.strictEqual(okConv.isValid, true);
+  assert.ok(Math.abs(okConv.cdtpBarg - 8.0) < 1e-6);
+  assert.ok(Math.abs(okConv.varPlusBuiltBackPctOfSet - 9.0) < 1e-6);
+  assert.ok(Math.abs(okConv.backpressurePctOfSet - 29.0) < 1e-6);
+  assert.ok(!okConv.warnings.some(w => /Built-up \+ variable superimposed backpressure/i.test(w)), 'Should NOT warn when Var+BU=9% <= 10%');
+
+  // P_bs,var=0.8, P_bu=0.4 -> Var+BU=12% > 10% -> WARNS
+  const warnConv = E.sizeOrificeApi520({ ...baseGas, setPressureBarg: 10, overpressurePct: 10, operatingPressureBarg: 8, valveType: 'conventional', superimposedBackConstBarg: 2.0, superimposedBackBarg: 0.8, builtUpBackBarg: 0.4 });
+  assert.ok(warnConv.warnings.some(w => /Built-up \+ variable superimposed backpressure/i.test(w)));
+
+  // P_bs,const >= P_set on conventional -> INVALID_CDTP
+  const badCdtp = E.sizeOrificeApi520({ ...baseGas, setPressureBarg: 10, overpressurePct: 10, operatingPressureBarg: 8, valveType: 'conventional', superimposedBackConstBarg: 10.5, superimposedBackBarg: 0, builtUpBackBarg: 0 });
+  assert.strictEqual(badCdtp.isValid, false);
+  assert.strictEqual(badCdtp.invalidCode, 'INVALID_CDTP');
+
+  // Hydraulics Step 3 conventional limit also uses Var+BU (not total)
+  const hydOk = E.calcLineHydraulicsApi520Part2(okConv, { ...baseGas, setPressureBarg: 10, valveType: 'conventional', superimposedBackConstBarg: 2.0, superimposedBackBarg: 0.3, inletNps: '6"', outletNps: '8"', outletLengthM: 5, outletFittingsK: 1.0 });
+  assert.ok(hydOk.outlet.totalBackPctOfSet > 20 && hydOk.outlet.varPlusBuiltBackPctOfSet < 10 && hydOk.outlet.passesBackpressure === true);
+});
+
+check('v2.5.0 #4: Abnormal heat clean-exchanger/wide-open valve duty basis works cleanly', () => {
+  const abn = E.calcAbnormalHeatInput({ dutyBasis: 'clean_valve_limited', maxCleanValveDutyKw: 2200, creditedCondenserDutyKw: 400, latentHeatKjKg: 360 });
+  assert.strictEqual(abn.dutyBasis, 'clean_valve_limited');
+  assert.strictEqual(abn.netHeatDutyKw, 1800);
+  assert.ok(Math.abs(abn.reliefRateKgHr - 18000) < 1e-6);
+});
+
+check('v2.5.0 #5 & #7: Tube rupture supports flashing liquid (Leung omega), editable Cd, and LP liquid-full displacement + dynamic warning', () => {
+  const trFlash = E.calcTubeRupture({ hpFluidPhase: 'flashing', tubeIdMm: 15.7, hpPressureBarg: 95, lpSetPressureBarg: 15, dischargeCoeffCd: 0.85, omegaHp: 1.2, rhoHpKgM3: 650, lpSideLiquidFull: true, rhoLpKgM3: 880 });
+  assert.ok(trFlash.reliefRateKgHr > 0 && trFlash.G_flashingKgM2s > 0 && trFlash.Cd === 0.85);
+  assert.ok(trFlash.displacedLpVolM3Hr > 0 && trFlash.displacedLpLiquidKgHr > 0);
+  assert.ok(/Dynamic Surge Warning/i.test(trFlash.dynamicWarning));
+  const trCd60 = E.calcTubeRupture({ hpFluidPhase: 'liquid', tubeIdMm: 15.7, hpPressureBarg: 50, lpSetPressureBarg: 10, dischargeCoeffCd: 0.60, rhoHpKgM3: 800 });
+  const trCd90 = E.calcTubeRupture({ hpFluidPhase: 'liquid', tubeIdMm: 15.7, hpPressureBarg: 50, lpSetPressureBarg: 10, dischargeCoeffCd: 0.90, rhoHpKgM3: 800 });
+  assert.ok(Math.abs(trCd90.reliefRateKgHr / trCd60.reliefRateKgHr - 1.5) < 1e-6);
+});
+
+check('v2.5.0 #9: Wetted fire emits near-critical warning for lambda < 115 kJ/kg and clears at 115 kJ/kg', () => {
+  const fLow = E.calcFireLiquidVessel({ diameterM: 2, lengthM: 6, nllM: 1.2, elevAboveGradeM: 1, latentHeatKjKg: 80 });
+  assert.ok(fLow.nearCriticalWarning && /115 kJ\/kg/.test(fLow.nearCriticalWarning));
+  const fOk = E.calcFireLiquidVessel({ diameterM: 2, lengthM: 6, nllM: 1.2, elevAboveGradeM: 1, latentHeatKjKg: 115 });
+  assert.strictEqual(fOk.nearCriticalWarning, '');
 });
 
 console.log(`\n${passed}/${passed + failed} validation benchmark & guard checks passed.`);
